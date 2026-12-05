@@ -1,89 +1,73 @@
-# 律动 · 小米手环9 训练监测
+# 律动 · 训练记录（Android + 小米手环 9 心率广播）
 
-用手环当"表头"、手机当"大脑"的力量训练记录系统：
+**v1.4.0 起，手机端是主控**：在手机上建计划、开始/结束每一组、看实时心率/进度/时间轴；训练结束自动落盘，历史里看曲线与每组明细。手环只负责官方「心率广播」，不再依赖手环快应用。
 
-- **手环（Vela 快应用 `com.lvdong.fit.rpk`）**：显示心率、当前训练动作、训练时长、北京时间，提供「记录一组 / 撤销 / 换动作 / 暂停 / 结束」按钮。
-- **手机（Android `com.lvdong.fit`）**：读取手环官方「心率广播」，实时同步到手环；负责会话状态、组次记录、本地存储、心率曲线/区间分布/历史统计与 CSV 导出。
+> 为什么不是手环主控？小米手环 9 的快应用没有可用的连续心率接口：`@service.health.get_hr()` 只能按需测量，`subscribe` 类接口实测全部失败。官方的连续心率只能由手机读取手环「心率广播」拿到。继续在快应用里做只会得到间歇采样和重启风险，所以 v1.4 把控制与记录放到手机端。
 
-> 为什么心率要绕一圈？小米手环9 的快应用**没有开放心率 API**（官方 `@system.sensor` 只有加速度/罗盘/气压）。但手环固件 1.3.206 起支持官方「心率广播」，手机可以按标准 BLE 心率服务读到手环实时心率，再经官方 interconnect 通道推回手环显示。这样既不碰未公开接口，也不依赖逆向协议。
+## 当前功能
 
-## 组成
+- **计划**：新建/编辑/删除；动作、组数、每组次数/重量、默认组间休息。
+- **按计划训练**：开始本组 → 结束本组 → 自动组间休息 → 跳过休息 → 下一组；支持跳过本组、换动作、暂停、结束。
+- **计时口径**：总时长（不含暂停）、训练时长（纯做组）、休息总时长、每组时长/组前休息、每动作 wall/active。
+- **心率**：手机 BLE 读取手环官方心率广播（标准服务 `180D / 2A37`），按组统计平均/最高；无手环可用「演示模式」。
+- **训练页**：ECG 示意波形、当前动作/组进度、本组与休息计时、整场时间轴（做组/休息/未进行 + NOW）。
+- **历史/详情**：总时长/训练时长/休息、心率曲线、区间分布、动作汇总、每组明细、CSV 导出。
+- **兼容**：旧版本训练记录做了空字段兼容，不会因缺新字段崩溃。
 
-```
-watch-app/   Vela 快应用（JS + ux，单页状态机），用 aiot-toolkit 打包成 rpk
-phone-app/   Android 原生 Kotlin + Compose，内嵌小米穿戴第三方 APP 能力开放 SDK
-tools/       签名与一键构建脚本
-docs/        架构、协议、安装、排障、可行性调研
-```
+> ECG 是按当前 BPM 合成的示意波形（每拍一个 P-QRS-T），不是医疗级原始心电；手环心率广播只提供 BPM。
+
+## 界面预览
+
+以下为 v1.4.0 本机 Pixel_4 模拟器实机截图（演示模式，无手环硬件）：
+
+| 训练首页 | 训练进行页 |
+| --- | --- |
+| ![训练首页](docs/mockups/final-home.png) | ![训练进行页](docs/mockups/final-train.png) |
+
+| 计划编辑器 | 训练详情 |
+| --- | --- |
+| ![计划编辑器](docs/mockups/app-editor.png) | ![训练详情](docs/mockups/app-detail2.png) |
+
+| 历史 | 设置 |
+| --- | --- |
+| ![历史](docs/mockups/app-history2.png) | ![设置](docs/mockups/app-settings2.png) |
 
 ## 快速开始
 
-### 1. 手机端
+### 1. 安装手机端
 
 ```powershell
 cd phone-app
 .\gradlew.bat :app:assembleDebug
-# 产物：app/build/outputs/apk/debug/app-debug.apk
+# 产物：app/build/outputs/apk/debug/app-debug.apk（v1.4.0）
 ```
 
 安装前请确认手机已安装并登录「小米运动健康」，手环已与它配对连接。
+覆盖安装即可；若提示签名冲突，先卸载旧版（会清掉旧记录；新版数据格式已兼容）。
 
-### 2. 手环端
+### 2. 打开手环心率广播
 
-```powershell
-cd watch-app
-npm install
-npx aiot build       # 生成 build/ 目标代码
-npx aiot release     # 生成 dist/com.lvdong.fit.rpk（使用 sign/release 的证书）
-```
+手环「设置 → 心率广播」打开（固件建议 ≥ 1.3.206）。手机保持蓝牙开启。
 
-### 3. 安装 rpk
+### 3. 连接并训练
 
-小米运动健康 → 我的 → 关于 → 连点「关于」进入 **Debug** → 第三方应用 → 输入包名 `com.lvdong.fit` → **Install third app** → 选择本地 rpk。
+1. 手机打开「律动」→ 设置 → 扫描 → 连接手环心率广播。
+2. 「计划」里编辑默认训练，或新建一套。
+3. 回「训练」→ 开始训练 → 开始本组/结束本组；休息自动开始，可跳过。
+4. 结束训练 → 「历史」看详情，或导出 CSV。
 
-详见 [安装说明](docs/install.md)。
+没有手环也能体验：设置里打开「演示模式」，全部界面与图表可用。
 
-### 4. 开始训练
+## 数据口径
 
-1. 手环「设置 → 心率广播」打开（固件需 ≥ 1.3.206）。
-2. 手机打开「律动」，点「扫描心率广播」并连接手环。
-3. 手环打开「律动」快应用，点「开始训练」。
-4. 之后在任一端都能记录组数、换动作、暂停/结束；手机端实时出曲线，训练结束自动落盘。
+- `总时长` = 结束 − 开始 − 暂停总时长（含休息）。
+- `训练时长` = 所有组时长之和（不含休息）。
+- `休息总时长` = 所有组间休息之和。
+- 每组 `组时长 = 结束 − 开始`；`组前休息 = 本组开始 − 上一组结束`。
+- 每动作 `wall = 最后一组结束 − 第一组开始`（含组间休息）；`active = 该动作所有组时长之和`。
+- 每组平均/最高心率取该组起止时间内的采样。
 
-没有手环也能体验：手机端打开「演示模式」，全部界面与图表可用。
-
-## 界面预览
-
-以下截图来自本机 Pixel_4 模拟器（Android 17，演示模式，无手环硬件）：
-
-| 演示模式 · 实时心率 | 训练台 · 记录一组 |
-| --- | --- |
-| ![演示模式](docs/screen-demo.png) | ![训练台](docs/screen-train.png) |
-
-| 组记录与组间休息 | 历史 |
-| --- | --- |
-| ![组记录](docs/screen-sets.png) | ![历史](docs/screen-history.png) |
-
-| 详情：心率曲线 / 区间分布 / 动作汇总 |
-| --- |
-| ![详情](docs/screen-detail.png) |
-
-## 已验证 / 待真机验证
-
-已在本机完成：
-
-- 手机端 `:app:assembleDebug` 构建通过，`aapt` 校验包名 `com.lvdong.fit`、minSdk 26、targetSdk 35；`apksigner` 证书 SHA-256 与 `watch-app/sign/release/certificate.pem` 一致（`3d99…f37c`）。
-- 手环端 `aiot release` 打包通过：`com.lvdong.fit.rpk`（15.8 KB），manifest 含 `system.interconnect/brightness/vibrator/storage/prompt`，`designWidth=192`。
-- 单元测试覆盖协议编解码、心率字节解析、区间计算、会话聚合、CSV 导出；`lintDebug` 通过。
-- 模拟器端到端（演示模式）：启动 → 开训练 → 记录 3 组 → 组间休息 → 结束 → 历史 → 详情曲线，均正常，见上方截图。
-
-仍需真机联调（需要你的手环/手机）：
-
-- 手环与手机的签名配对、`interconnect` 双向通信
-- 手环「心率广播」读取，以及它与小米运动健康主连接能否并发
-- 手环端快应用的实际渲染、常亮与触控手感
-
-## 构建与测试说明
+## 构建与测试
 
 ```powershell
 # 手机端
@@ -91,41 +75,53 @@ cd phone-app
 .\gradlew.bat :app:assembleDebug
 .\gradlew.bat :app:testDebugUnitTest
 .\gradlew.bat :app:lintDebug
-
-# 手环端
-cd watch-app
-npm install
-npx aiot release     # 产物 dist/com.lvdong.fit.release.1.0.0.rpk
 ```
+
+v1.4.0 已通过：单元测试、`lintDebug`、`assembleDebug`。
 
 > 工程目录含中文「律动」时：AGP 需要 `android.overridePathCheck=true`（已写入 `gradle.properties`）；
-> 而 JUnit 测试在中文路径下会 `ClassNotFoundException`，请用 ASCII 软链接跑测试：
+> JUnit 在中文路径下可能 `ClassNotFoundException`，可用 ASCII 软链接跑测试：
 > `cmd /c mklink /J C:\lvdong "<项目目录>"`，然后
 > `cd C:\lvdong\phone-app; .\gradlew.bat :app:testDebugUnitTest`。
->
-> `tools/tap_text.py` 可用 uiautomator 文本定位并点击，便于无手环时做 UI 回归。
 
-## 从源码重建（公开仓库）
+## 仓库结构
 
-仓库**不包含**签名私钥与小米穿戴 SDK AAR：
-
-```powershell
-# 1) 取回官方 SDK AAR（自动校验 SHA-256）
-powershell -File tools/fetch-wearable-sdk.ps1
-
-# 2) 恢复签名材料（本地 DPAPI 备份）
-powershell -File tools/restore-secrets.ps1 `
-  -BackupPath "$env:USERPROFILE\Desktop\lvdong-secrets-20261206.bin" -Force
+```
+phone-app/       Android 原生 Kotlin + Compose（v1.4 主程序）
+  core/          模型、心率解析、区间、协议
+  data/          会话引擎、计划/训练存储、CSV
+  ble/           手环心率广播读取
+  ui/            简约白 Compose UI、ECG/时间轴/心率图
+watch-app/       手环端 Vela 快应用（v1.1–v1.3，保留但 v1.4 不再必需）
+watch-probe/     手环心率探针（诊断用）
+docs/            架构、协议、安装、排障、可行性、构建信息、UI 视觉稿
+tools/           签名、SDK 获取、构建辅助脚本
 ```
 
-也可以用 `tools/gen-signing.ps1` 重新生成一套签名，但这会改变证书：已安装的 APK 与 rpk 必须两端重装。
-详细哈希与备份说明见 [docs/build-info.md](docs/build-info.md)。
+手环 rpk 仍保留在仓库里，可继续安装使用；但 v1.4 的手机端不依赖它。连续心率由手机读取手环心率广播获得。
 
-## 关键约束
+## 已验证 / 待真机
 
-- **同包名 + 同签名**：rpk 的 `manifest.json` `package` 必须等于 APK 的 `applicationId`，且 rpk 使用 `sign/*/private.pem` + `certificate.pem` 与 APK 的 keystore 同源，否则 interconnect 会报「签名不正确」。本仓库已统一为 `com.lvdong.fit`。
-- **手环快应用无网络/无 BLE GATT/无心率 API**：所有联网与心率都必须由手机承担。
-- **单次连接**：手环与小米运动健康的连接由官方 App 维护，本 App 不抢占配对，只读取心率广播外设。
+已在 Pixel_4 模拟器（Android 17，演示模式）验证：
+
+- 计划编辑/保存、按计划开始、开始/结束组、组间休息、跳过休息、结束训练。
+- 训练页 ECG/进度/时间轴/计时，历史列表、详情曲线/区间/动作汇总/每组明细。
+- 设置页、演示模式、旧记录兼容。
+- `testDebugUnitTest`、`lintDebug`、`assembleDebug` 全部通过。
+
+仍需在你的真机 + 手环上验证：
+
+- 手环心率广播与小米运动健康主连接并发、长时间（20 分钟以上）稳定性。
+- 锁屏/放口袋时前台服务与 BLE 不断连。
+- 真实训练的计时/休息与秒表误差。
+
+## 已知边界
+
+- 手环端连续心率不可得；**手机不在身边就没有连续心率**（手环本机只能按需 `get_hr()`，LED 间歇闪）。
+- ECG 是按 BPM 合成的示意波形，不是原始心电。
+- 每个动作的休息覆盖尚未在编辑器展开，目前继承计划默认休息。
+- CSV 目前是基础字段；计划名/休息/组目标等扩展列在后续版本补。
+- 手环快应用不再参与 v1.4 的控制与记录；仓库里的 rpk 仅作为旧版本保留。
 
 ## 文档
 
@@ -133,4 +129,6 @@ powershell -File tools/restore-secrets.ps1 `
 - [通信协议](docs/protocol.md)
 - [安装与签名](docs/install.md)
 - [排障](docs/troubleshooting.md)
-- [可行性调研（含米坛/官方依据）](docs/feasibility.md)
+- [可行性调研（含手环心率结论）](docs/feasibility.md)
+- [构建信息与哈希](docs/build-info.md)
+- [简约白 UI 视觉稿](docs/mockups/00-light-board-v2.png)
