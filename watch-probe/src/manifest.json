@@ -1,8 +1,8 @@
 {
   "package": "com.lvdong.hrprobe",
-  "name": "心率探针",
-  "versionName": "1.1.0",
-  "versionCode": 2,
+  "name": "连续心率",
+  "versionName": "1.2.0",
+  "versionCode": 3,
   "minPlatformVersion": 1200,
   "icon": "/common/logo.png",
   "simulationVersion": "default",
@@ -12,12 +12,6 @@
   "features": [
     {
       "name": "service.health"
-    },
-    {
-      "name": "system.health"
-    },
-    {
-      "name": "system.sensor"
     }
   ],
   "config": {
