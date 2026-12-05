@@ -332,6 +332,24 @@ export default {
 
   onMessage(msg) {
     if (!msg || !msg.t) return
+    if (msg.t === 'hr') {
+      const bpm = Number(msg.bpm)
+      if (bpm > 0) {
+        this.phoneHr = bpm
+        this.phoneHrAt = Date.now()
+        if (!this.useLocalHr) {
+          this.hrText = '' + bpm
+          const z = zoneOf(bpm, this.maxHr)
+          this.zoneName = z.name
+          this.zoneColor = z.color
+          this.hrSource = '手机'
+          if (this.s && this.s.state !== 'paused' && this.s.state !== 'summary') {
+            addHrSample(this.s, bpm, this.phoneHrAt)
+          }
+        }
+      }
+      return
+    }
     if (msg.t === 'state') {
       if (typeof msg.hr === 'number' && msg.hr > 0) {
         this.phoneHr = msg.hr

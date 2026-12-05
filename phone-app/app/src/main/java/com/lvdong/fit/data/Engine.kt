@@ -136,6 +136,7 @@ class Engine private constructor(private val app: Application) {
     private var demoJob: Job? = null
     private val hrBuffer = ArrayDeque<Int>()
     private var lastSampleAt = 0L
+    private var lastHrSentAt = 0L
     private var tickCounter = 0
     private val seenCids = LinkedHashSet<String>()
 
@@ -227,6 +228,10 @@ class Engine private constructor(private val app: Application) {
             )
         }
         val now = System.currentTimeMillis()
+        if (now - lastHrSentAt >= 900 && bridge?.currentNodeId() != null) {
+            lastHrSentAt = now
+            bridge?.send(Protocol.hr(smooth, now))
+        }
         synchronized(lock) {
             val l = live ?: return
             if (l.paused) return

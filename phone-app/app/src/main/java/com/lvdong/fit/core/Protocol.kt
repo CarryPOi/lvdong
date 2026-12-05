@@ -128,6 +128,14 @@ object Protocol {
         addProperty("msg", msg)
     }
 
+    /** 手机实时心率推送给手环：手环关闭本机心率时用它做连续显示/采样。 */
+    fun hr(bpm: Int, ts: Long): String = json {
+        addProperty("v", 2)
+        addProperty("t", "hr")
+        addProperty("ts", ts)
+        addProperty("bpm", bpm)
+    }
+
     /** 0xAARRGGBB -> "#RRGGBB" */
     private fun hexColor(zone: Zone): String {
         val rgb = (zone.colorArgb and 0xFFFFFF).toString(16).padStart(6, '0')
