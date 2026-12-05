@@ -1,0 +1,199 @@
+<template>
+  <div class="page">
+    <div class="top">
+      <text class="title">心率探针</text>
+      <text class="sub">{{running ? '采样中 ' + seconds + 's' : '待机'}}</text>
+    </div>
+
+    <div class="hr-box">
+      <text class="hr">{{hr}}</text>
+      <text class="unit">BPM</text>
+    </div>
+
+    <text class="cal">今日卡路里 {{cal}}</text>
+
+    <text class="line">模块：{{importStatus}}</text>
+    <text class="line">getHr：{{hasGetHr}} · getTodayCalorie：{{hasCal}}</text>
+    <text class="line">调用 {{calls}} · 错误 {{errors}}</text>
+    <text class="err" if="{{lastError !== ''}}">{{lastError}}</text>
+
+    <div class="spacer"></div>
+    <input type="button" class="btn" value="{{running ? '停止' : '开始采样'}}" @click="toggle" />
+    <text class="hint">戴紧手环；60 秒自动停止</text>
+  </div>
+</template>
+
+<script>
+let healthModule = null
+let importError = ''
+
+export default {
+  private: {
+    running: false,
+    hr: '--',
+    cal: '--',
+    hasGetHr: '-',
+    hasCal: '-',
+    calls: 0,
+    errors: 0,
+    lastError: '',
+    seconds: 0,
+    importStatus: '未加载'
+  },
+
+  onInit() {
+    try {
+      healthModule = require('@system.health')
+      this.importStatus = healthModule ? 'OK' : 'NULL'
+    } catch (e) {
+      healthModule = null
+      importError = '' + (e && e.message ? e.message : e)
+      this.importStatus = 'FAIL: ' + importError
+    }
+    if (healthModule) {
+      this.hasGetHr = typeof healthModule.getHr === 'function' ? 'yes' : 'no'
+      this.hasCal = typeof healthModule.getTodayCalorie === 'function' ? 'yes' : 'no'
+    }
+    this.timer = setInterval(() => this.tick(), 1000)
+  },
+
+  onDestroy() {
+    if (this.timer) {
+      clearInterval(this.timer)
+      this.timer = null
+    }
+  },
+
+  tick() {
+    if (!this.running) return
+    if (this.seconds >= 60) {
+      this.running = false
+      return
+    }
+    this.seconds++
+    if (!healthModule) return
+
+    try {
+      if (typeof healthModule.getHr === 'function') {
+        const v = healthModule.getHr()
+        this.hr = (v === undefined || v === null) ? 'undef' : v
+      }
+    } catch (e) {
+      this.errors++
+      this.lastError = 'getHr: ' + (e && e.message ? e.message : e)
+    }
+
+    try {
+      if (typeof healthModule.getTodayCalorie === 'function') {
+        this.cal = healthModule.getTodayCalorie()
+      }
+    } catch (e) {
+      this.errors++
+      this.lastError = 'cal: ' + (e && e.message ? e.message : e)
+    }
+
+    this.calls++
+  },
+
+  toggle() {
+    if (this.running) {
+      this.running = false
+      return
+    }
+    this.running = true
+    this.seconds = 0
+    this.calls = 0
+    this.errors = 0
+    this.lastError = ''
+    this.hr = '--'
+  }
+}
+</script>
+
+<style>
+.page {
+  width: 192px;
+  height: 490px;
+  padding: 10px 8px;
+  flex-direction: column;
+  background-color: #0b0f14;
+}
+
+.top {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.title {
+  font-size: 20px;
+  color: #f8fafc;
+  font-weight: bold;
+}
+
+.sub {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.hr-box {
+  flex-direction: row;
+  align-items: flex-end;
+  margin-top: 8px;
+}
+
+.hr {
+  font-size: 76px;
+  line-height: 78px;
+  color: #22c55e;
+  font-weight: bold;
+}
+
+.unit {
+  font-size: 11px;
+  color: #64748b;
+  margin-left: 4px;
+  margin-bottom: 12px;
+}
+
+.cal {
+  font-size: 14px;
+  color: #94a3b8;
+  margin-top: 4px;
+  margin-bottom: 10px;
+}
+
+.line {
+  font-size: 10px;
+  color: #64748b;
+  margin-bottom: 4px;
+}
+
+.err {
+  font-size: 9px;
+  color: #ef4444;
+  margin-top: 4px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.btn {
+  width: 176px;
+  height: 48px;
+  border-radius: 24px;
+  background-color: #22c55e;
+  color: #06121f;
+  font-size: 18px;
+  font-weight: bold;
+  text-align: center;
+}
+
+.hint {
+  font-size: 9px;
+  color: #475569;
+  margin-top: 6px;
+  text-align: center;
+}
+</style>

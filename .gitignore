@@ -6,7 +6,12 @@ phone-app/local.properties
 watch-app/node_modules/
 watch-app/build/
 watch-app/dist/
+watch-probe/node_modules/
+watch-probe/build/
+watch-probe/dist/
+watch-probe/sign/
 .temp_watch-app/
+.temp_watch-probe/
 
 # reference material (official demo zip, ~40MB)
 tools/refs/

@@ -1,0 +1,19 @@
+{
+  "name": "lvdong-hr-probe",
+  "version": "1.0.0",
+  "description": "律动 · 小米手环9 本机心率探针",
+  "private": true,
+  "engines": {
+    "node": ">=14"
+  },
+  "scripts": {
+    "build": "aiot build",
+    "release": "aiot release"
+  },
+  "devDependencies": {
+    "aiot-toolkit": "2.0.5"
+  },
+  "browserslist": [
+    "chrome 65"
+  ]
+}
