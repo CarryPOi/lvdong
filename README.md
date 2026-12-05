@@ -100,7 +100,7 @@ npx aiot release     # 产物 dist/com.lvdong.fit.release.1.0.0.rpk
 
 > 工程目录含中文「律动」时：AGP 需要 `android.overridePathCheck=true`（已写入 `gradle.properties`）；
 > 而 JUnit 测试在中文路径下会 `ClassNotFoundException`，请用 ASCII 软链接跑测试：
-> `cmd /c mklink /J C:\lvdong "C:\Users\Administrator\Desktop\律动"`，然后
+> `cmd /c mklink /J C:\lvdong "<项目目录>"`，然后
 > `cd C:\lvdong\phone-app; .\gradlew.bat :app:testDebugUnitTest`。
 >
 > `tools/tap_text.py` 可用 uiautomator 文本定位并点击，便于无手环时做 UI 回归。
@@ -115,7 +115,7 @@ powershell -File tools/fetch-wearable-sdk.ps1
 
 # 2) 恢复签名材料（本地 DPAPI 备份）
 powershell -File tools/restore-secrets.ps1 `
-  -BackupPath C:\Users\Administrator\Desktop\lvdong-secrets-20261206.bin -Force
+  -BackupPath "$env:USERPROFILE\Desktop\lvdong-secrets-20261206.bin" -Force
 ```
 
 也可以用 `tools/gen-signing.ps1` 重新生成一套签名，但这会改变证书：已安装的 APK 与 rpk 必须两端重装。

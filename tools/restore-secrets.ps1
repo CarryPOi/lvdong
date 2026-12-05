@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$BackupPath = "C:\Users\Administrator\Desktop\lvdong-secrets-20261206.bin",
+    [string]$BackupPath = "$env:USERPROFILE\Desktop\lvdong-secrets-20261206.bin",
     [string]$TargetDir = "",
     [switch]$Force
 )

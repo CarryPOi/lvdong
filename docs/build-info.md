@@ -23,14 +23,14 @@
 
 ## 签名密钥备份
 
-- 路径：`C:\Users\Administrator\Desktop\lvdong-secrets-20261206.bin`
+- 路径：`%USERPROFILE%\Desktop\lvdong-secrets-20261206.bin`
 - SHA-256：`C5381A4D85F9777F99D44BBB923997BB01B4DF9F858B67FF85478DAEA0CAD214`
 - 加密方式：Windows DPAPI（CurrentUser），只有当前 Windows 账户能解密
 - 恢复：
 
 ```powershell
 powershell -File tools/restore-secrets.ps1 `
-  -BackupPath C:\Users\Administrator\Desktop\lvdong-secrets-20261206.bin -Force
+  -BackupPath "$env:USERPROFILE\Desktop\lvdong-secrets-20261206.bin" -Force
 ```
 
 > 换机、重装系统、更换 Windows 账户前，请先做一份可跨机的加密备份（例如 7z/openssl 带口令）。
@@ -44,7 +44,7 @@ powershell -File tools/fetch-wearable-sdk.ps1
 
 # 2) 恢复签名（或运行 tools/gen-signing.ps1 重新生成，签名会变）
 powershell -File tools/restore-secrets.ps1 `
-  -BackupPath C:\Users\Administrator\Desktop\lvdong-secrets-20261206.bin -Force
+  -BackupPath "$env:USERPROFILE\Desktop\lvdong-secrets-20261206.bin" -Force
 
 # 3) 构建
 cd phone-app;  .\gradlew.bat :app:assembleDebug
