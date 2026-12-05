@@ -1,0 +1,786 @@
+<template>
+  <div class="page">
+    <div class="topbar">
+      <div class="conn">
+        <div class="dot" style="background-color: {{connected ? '#22c55e' : '#ef4444'}}"></div>
+        <text class="conn-text">{{connected ? '手机已连接' : '未连接手机'}}</text>
+      </div>
+      <text class="clock">{{clock}}</text>
+    </div>
+
+    <!-- 首页 -->
+    <div class="home" if="{{phase === 'home'}}">
+      <text class="brand">律动</text>
+      <text class="brand-sub">LVDONG · 训练监测</text>
+      <div class="tips">
+        <text class="tip">1. 手机装「律动」并连上手环</text>
+        <text class="tip">2. 手环设置里开启「心率广播」</text>
+        <text class="tip">3. 点击开始，手机同步记录</text>
+      </div>
+      <input type="button" class="btn-primary" value="开始训练" @click="start" />
+      <text class="home-note">训练时长与北京时间由手机校准</text>
+    </div>
+
+    <!-- 训练台 -->
+    <div class="train" if="{{phase === 'train'}}">
+      <div class="hr-box">
+        <text class="hr">{{hrText}}</text>
+        <text class="hr-unit">BPM</text>
+      </div>
+      <div class="zone">
+        <div class="zone-dot" style="background-color: {{zoneColor}}"></div>
+        <text class="zone-name">{{zoneName}}</text>
+        <text class="pause-tag" if="{{paused}}">已暂停</text>
+      </div>
+      <text class="exercise">{{exerciseName}}</text>
+      <text class="set-info">已完成 {{setIndex}} 组</text>
+      <div class="elapsed-row">
+        <text class="elapsed-label">训练时长</text>
+        <text class="elapsed">{{elapsedText}}</text>
+      </div>
+      <text class="rest-text" if="{{restLeft > 0}}">组间休息 {{restLeftText}}</text>
+      <text class="last-text" if="{{lastSetText !== ''}}">{{lastSetText}}</text>
+      <div class="spacer"></div>
+      <input type="button" class="btn-record" value="记录一组" @click="record" />
+      <div class="mini-row">
+        <input type="button" class="btn-mini" value="撤销" @click="undo" />
+        <input type="button" class="btn-mini" value="换动作" @click="openActions" />
+        <input type="button" class="btn-mini" value="暂停" if="{{!paused}}" @click="togglePause" />
+        <input type="button" class="btn-mini" value="继续" if="{{paused}}" @click="togglePause" />
+      </div>
+      <input type="button" class="btn-end" value="结束训练" @click="end" />
+    </div>
+
+    <!-- 动作选择 -->
+    <div class="actions" if="{{phase === 'actions'}}">
+      <text class="sheet-title">选择训练动作</text>
+      <div class="sheet-list">
+        <div class="sheet-item" for="{{exercises}}" @click="pickAction($item.id)">
+          <text class="sheet-item-text">{{$item.name}}</text>
+          <text class="sheet-item-mark" if="{{$item.id === exerciseId}}">✓</text>
+        </div>
+      </div>
+      <input type="button" class="btn-cancel" value="取消" @click="closeActions" />
+    </div>
+
+    <!-- 小结 -->
+    <div class="summary" if="{{phase === 'summary'}}">
+      <text class="sum-title">训练完成</text>
+      <div class="sum-row">
+        <text class="sum-k">时长</text>
+        <text class="sum-v">{{summary.duration}}</text>
+      </div>
+      <div class="sum-row">
+        <text class="sum-k">平均心率</text>
+        <text class="sum-v">{{summary.avgHr}} BPM</text>
+      </div>
+      <div class="sum-row">
+        <text class="sum-k">最高心率</text>
+        <text class="sum-v">{{summary.maxHr}} BPM</text>
+      </div>
+      <div class="sum-row">
+        <text class="sum-k">组数</text>
+        <text class="sum-v">{{summary.sets}} 组</text>
+      </div>
+      <text class="sum-hint">明细与图表已同步到手机</text>
+      <input type="button" class="btn-primary" value="返回首页" @click="goHome" />
+    </div>
+  </div>
+</template>
+
+<script>
+import { createBridge } from '../../common/bridge'
+import { formatDuration, formatRest, beijingClock } from '../../common/format'
+import brightness from '@system.brightness'
+import vibrator from '@system.vibrator'
+import prompt from '@system.prompt'
+import storage from '@system.storage'
+
+const DEFAULT_EXERCISES = [
+  { id: 'squat', name: '深蹲' },
+  { id: 'bench', name: '卧推' },
+  { id: 'deadlift', name: '硬拉' },
+  { id: 'pullup', name: '引体向上' },
+  { id: 'row', name: '划船' },
+  { id: 'press', name: '肩推' },
+  { id: 'curl', name: '弯举' },
+  { id: 'plank', name: '平板支撑' },
+  { id: 'run', name: '跑步' }
+]
+
+export default {
+  private: {
+    phase: 'home',
+    connected: false,
+    clock: '--:--:--',
+    hrText: '--',
+    zoneName: '待机',
+    zoneColor: '#475569',
+    exerciseId: 'squat',
+    exerciseName: '深蹲',
+    setIndex: 0,
+    totalSets: 0,
+    elapsedText: '00:00:00',
+    paused: false,
+    restLeft: 0,
+    restLeftText: '00:00',
+    lastSetText: '',
+    exercises: DEFAULT_EXERCISES,
+    summary: {
+      duration: '00:00:00',
+      avgHr: 0,
+      maxHr: 0,
+      sets: 0
+    }
+  },
+
+  onInit() {
+    const self = this
+    this.pending = []
+    this.baseElapsed = 0
+    this.baseAt = Date.now()
+    this.clockOffset = 0
+    this.restBase = 0
+    this.restAt = Date.now()
+    this.tickCount = 0
+
+    this.bridge = createBridge({
+      open: function () {
+        self.connected = true
+        self.sendFrame('hello', { app: 'lvdong-watch', ver: '1.0.0' })
+        self.flushPending()
+      },
+      close: function () {
+        self.connected = false
+      },
+      error: function () {
+        self.connected = false
+      },
+      message: function (msg) {
+        self.onMessage(msg)
+      },
+      sendfail: function (data) {
+        if (data && data.frame) self.enqueue(data.frame)
+      }
+    })
+
+    this.bridge.ready(function (ok) {
+      self.connected = ok
+      if (ok) {
+        self.sendFrame('hello', { app: 'lvdong-watch', ver: '1.0.0' })
+        self.flushPending()
+      }
+    })
+
+    this.restorePending()
+    this.timer = setInterval(function () {
+      self.tick()
+    }, 200)
+  },
+
+  onDestroy() {
+    if (this.timer) {
+      clearInterval(this.timer)
+      this.timer = null
+    }
+    this.keepScreenOn(false)
+    this.savePending()
+  },
+
+  onHide() {
+    this.savePending()
+  },
+
+  // ---------- 通道 ----------
+  sendFrame(type, payload) {
+    const self = this
+    this.bridge.send(type, payload, function (ok, frame) {
+      if (!ok) self.enqueue(frame)
+    })
+  },
+
+  enqueue(frame) {
+    if (!frame || !frame.cid) return
+    for (let i = 0; i < this.pending.length; i++) {
+      if (this.pending[i].cid === frame.cid) return
+    }
+    this.pending.push(frame)
+    if (this.pending.length > 40) this.pending.shift()
+    this.savePending()
+  },
+
+  flushPending() {
+    if (!this.pending.length) return
+    const list = this.pending.slice(0)
+    this.pending = []
+    const self = this
+    for (let i = 0; i < list.length; i++) {
+      ;(function (frame) {
+        self.bridge.resend(frame, function (ok) {
+          if (!ok) self.enqueue(frame)
+        })
+      })(list[i])
+    }
+  },
+
+  savePending() {
+    try {
+      storage.set({ key: 'lvdong_pending', value: JSON.stringify(this.pending || []) })
+    } catch (e) {
+      // ignore
+    }
+  },
+
+  restorePending() {
+    const self = this
+    try {
+      storage.get({
+        key: 'lvdong_pending',
+        success: function (data) {
+          if (!data || !data.data) return
+          try {
+            const arr = JSON.parse(data.data)
+            if (arr && arr.length) {
+              self.pending = arr
+              self.flushPending()
+            }
+          } catch (e) {
+            // ignore
+          }
+        },
+        fail: function () {}
+      })
+    } catch (e) {
+      // ignore
+    }
+  },
+
+  onMessage(msg) {
+    if (!msg || !msg.t) return
+    if (msg.v && msg.v !== 1) {
+      console.log('[律动] 协议版本不匹配: ' + msg.v)
+    }
+    if (msg.t === 'state') this.applyState(msg)
+    else if (msg.t === 'exercises') {
+      if (msg.list && msg.list.length) this.exercises = msg.list
+    } else if (msg.t === 'summary') this.applySummary(msg)
+    else if (msg.t === 'ack') {
+      if (msg.ok === false && msg.msg) this.toast(msg.msg)
+    }
+  },
+
+  applyState(m) {
+    if (this.phase === 'home' || this.phase === 'summary') {
+      // 手机在后台恢复会话时，只有非首页才切训练台
+      if (this.phase === 'summary') return
+    }
+    if (m.exercises && m.exercises.length) this.exercises = m.exercises
+    if (typeof m.hr === 'number') this.hrText = m.hr > 0 ? '' + m.hr : '--'
+    if (m.zoneName) this.zoneName = m.zoneName
+    if (m.zoneColor) this.zoneColor = m.zoneColor
+    if (m.exerciseName) this.exerciseName = m.exerciseName
+    if (m.exerciseId) this.exerciseId = m.exerciseId
+    if (typeof m.setIndex === 'number') this.setIndex = m.setIndex
+    if (typeof m.totalSets === 'number') this.totalSets = m.totalSets
+    if (typeof m.paused === 'boolean') this.paused = m.paused
+    if (typeof m.elapsedMs === 'number') {
+      this.baseElapsed = m.elapsedMs
+      this.baseAt = Date.now()
+    }
+    if (typeof m.restLeftMs === 'number') {
+      this.restBase = m.restLeftMs
+      this.restAt = Date.now()
+    }
+    if (typeof m.ts === 'number') this.clockOffset = m.ts - Date.now()
+    if (typeof m.maxHr === 'number' && m.maxHr > 0) {
+      // 记录本次会话用于小结
+      this.maxHrSeen = m.maxHr
+    }
+    if (this.phase !== 'actions') this.phase = 'train'
+  },
+
+  applySummary(m) {
+    this.summary = {
+      duration: formatDuration(m.durationMs || 0),
+      avgHr: m.avgHr || 0,
+      maxHr: m.maxHr || 0,
+      sets: m.sets || 0
+    }
+    this.phase = 'summary'
+    this.paused = true
+    this.keepScreenOn(false)
+  },
+
+  // ---------- 计时 ----------
+  tick() {
+    const now = Date.now()
+    this.clock = beijingClock(now + this.clockOffset)
+
+    if (this.phase === 'train') {
+      let elapsed = this.baseElapsed
+      if (!this.paused) elapsed += now - this.baseAt
+      this.elapsedText = formatDuration(elapsed)
+
+      let rest = 0
+      if (this.restBase > 0) rest = this.restBase - (now - this.restAt)
+      if (rest < 0) rest = 0
+      this.restLeft = rest
+      this.restLeftText = formatRest(rest)
+    }
+
+    this.tickCount++
+    if (this.tickCount % 25 === 0) {
+      const self = this
+      this.bridge.ready(function (ok) {
+        self.connected = ok
+        if (ok) self.flushPending()
+      })
+    }
+  },
+
+  // ---------- 交互 ----------
+  start() {
+    if (!this.connected) {
+      this.toast('请先连接手机 App')
+      return
+    }
+    this.phase = 'train'
+    this.baseElapsed = 0
+    this.baseAt = Date.now()
+    this.restBase = 0
+    this.paused = false
+    this.setIndex = 0
+    this.totalSets = 0
+    this.lastSetText = ''
+    this.hrText = '--'
+    this.zoneName = '待机'
+    this.zoneColor = '#475569'
+    this.sendFrame('start', { exId: this.exerciseId })
+    this.keepScreenOn(true)
+    this.vibrate()
+  },
+
+  record() {
+    if (this.phase !== 'train') return
+    if (this.paused) {
+      this.toast('已暂停，先继续训练')
+      return
+    }
+    this.sendFrame('record', { exId: this.exerciseId })
+    this.lastSetText = '已记录：' + this.exerciseName
+    this.vibrate()
+  },
+
+  undo() {
+    if (this.phase !== 'train') return
+    this.sendFrame('undo', {})
+    this.lastSetText = '已撤销上一组'
+    this.vibrate()
+  },
+
+  openActions() {
+    if (this.phase !== 'train') return
+    this.phase = 'actions'
+  },
+
+  closeActions() {
+    this.phase = 'train'
+  },
+
+  pickAction(id) {
+    for (let i = 0; i < this.exercises.length; i++) {
+      if (this.exercises[i].id === id) {
+        this.exerciseId = id
+        this.exerciseName = this.exercises[i].name
+        break
+      }
+    }
+    this.sendFrame('pick', { exId: id })
+    this.phase = 'train'
+    this.vibrate()
+  },
+
+  togglePause() {
+    this.paused = !this.paused
+    this.sendFrame(this.paused ? 'pause' : 'resume', {})
+    if (this.paused) {
+      this.restBase = 0
+      this.restLeft = 0
+    }
+    this.vibrate()
+  },
+
+  end() {
+    this.sendFrame('end', {})
+    this.vibrate()
+    this.keepScreenOn(false)
+    // 手机随后回 summary；先给出占位，避免界面空白
+    if (this.phase !== 'summary') {
+      this.summary = {
+        duration: this.elapsedText,
+        avgHr: 0,
+        maxHr: this.maxHrSeen || 0,
+        sets: this.totalSets
+      }
+      this.phase = 'summary'
+    }
+  },
+
+  goHome() {
+    this.phase = 'home'
+    this.hrText = '--'
+    this.zoneName = '待机'
+    this.zoneColor = '#475569'
+    this.lastSetText = ''
+    this.restLeft = 0
+    this.keepScreenOn(false)
+  },
+
+  // ---------- 设备能力 ----------
+  keepScreenOn(on) {
+    try {
+      brightness.setKeepScreenOn({ keepScreenOn: on })
+    } catch (e) {
+      console.log('[律动] setKeepScreenOn 不可用: ' + e)
+    }
+  },
+
+  vibrate() {
+    try {
+      vibrator.vibrate({ fail: function () {} })
+    } catch (e) {
+      // ignore
+    }
+  },
+
+  toast(msg) {
+    try {
+      prompt.showToast({ message: msg, duration: 2000 })
+    } catch (e) {
+      console.log('[律动] ' + msg)
+    }
+  }
+}
+</script>
+
+<style>
+.page {
+  width: 192px;
+  height: 490px;
+  padding: 6px 6px;
+  flex-direction: column;
+  background-color: #0b0f14;
+}
+
+.topbar {
+  height: 16px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.conn {
+  flex-direction: row;
+  align-items: center;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  margin-right: 4px;
+}
+
+.conn-text {
+  font-size: 9px;
+  color: #94a3b8;
+}
+
+.clock {
+  font-size: 10px;
+  color: #e2e8f0;
+  font-weight: bold;
+}
+
+.home {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 26px;
+}
+
+.brand {
+  font-size: 34px;
+  color: #f8fafc;
+  font-weight: bold;
+}
+
+.brand-sub {
+  font-size: 9px;
+  color: #64748b;
+  margin-top: 2px;
+  margin-bottom: 14px;
+}
+
+.tips {
+  flex-direction: column;
+  align-items: flex-start;
+  width: 170px;
+  margin-bottom: 12px;
+}
+
+.tip {
+  font-size: 9px;
+  color: #94a3b8;
+  margin-bottom: 5px;
+}
+
+.btn-primary {
+  width: 160px;
+  height: 42px;
+  border-radius: 21px;
+  background-color: #22c55e;
+  color: #06121f;
+  font-size: 15px;
+  font-weight: bold;
+  text-align: center;
+}
+
+.home-note {
+  font-size: 8px;
+  color: #475569;
+  margin-top: 10px;
+}
+
+.train {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+}
+
+.hr-box {
+  flex-direction: row;
+  align-items: flex-end;
+  margin-top: 8px;
+}
+
+.hr {
+  font-size: 68px;
+  color: #f8fafc;
+  font-weight: bold;
+  line-height: 70px;
+}
+
+.hr-unit {
+  font-size: 10px;
+  color: #64748b;
+  margin-left: 3px;
+  margin-bottom: 10px;
+}
+
+.zone {
+  flex-direction: row;
+  align-items: center;
+  height: 14px;
+  margin-top: 2px;
+}
+
+.zone-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  margin-right: 4px;
+}
+
+.zone-name {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.pause-tag {
+  font-size: 9px;
+  color: #f59e0b;
+  margin-left: 6px;
+}
+
+.exercise {
+  font-size: 20px;
+  color: #f1f5f9;
+  font-weight: bold;
+  margin-top: 10px;
+}
+
+.set-info {
+  font-size: 10px;
+  color: #64748b;
+  margin-top: 2px;
+  margin-bottom: 6px;
+}
+
+.elapsed-row {
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.elapsed-label {
+  font-size: 9px;
+  color: #64748b;
+  margin-right: 5px;
+  margin-bottom: 3px;
+}
+
+.elapsed {
+  font-size: 20px;
+  color: #e2e8f0;
+  font-weight: bold;
+}
+
+.rest-text {
+  font-size: 11px;
+  color: #38bdf8;
+  margin-top: 4px;
+}
+
+.last-text {
+  font-size: 9px;
+  color: #64748b;
+  margin-top: 4px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.btn-record {
+  width: 178px;
+  height: 46px;
+  border-radius: 23px;
+  background-color: #22c55e;
+  color: #06121f;
+  font-size: 16px;
+  font-weight: bold;
+  text-align: center;
+}
+
+.mini-row {
+  flex-direction: row;
+  width: 178px;
+  margin-top: 6px;
+}
+
+.btn-mini {
+  flex: 1;
+  height: 30px;
+  margin-left: 1px;
+  margin-right: 1px;
+  border-radius: 15px;
+  background-color: #1e293b;
+  color: #cbd5e1;
+  font-size: 10px;
+  text-align: center;
+}
+
+.btn-end {
+  width: 178px;
+  height: 26px;
+  margin-top: 5px;
+  border-radius: 13px;
+  background-color: #1e293b;
+  color: #94a3b8;
+  font-size: 10px;
+  text-align: center;
+}
+
+.actions {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+}
+
+.sheet-title {
+  font-size: 14px;
+  color: #f1f5f9;
+  font-weight: bold;
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+
+.sheet-list {
+  flex-direction: column;
+  width: 178px;
+}
+
+.sheet-item {
+  height: 22px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  padding-left: 10px;
+  padding-right: 10px;
+  margin-bottom: 3px;
+  border-radius: 11px;
+  background-color: #111827;
+}
+
+.sheet-item-text {
+  font-size: 11px;
+  color: #e2e8f0;
+}
+
+.sheet-item-mark {
+  font-size: 11px;
+  color: #22c55e;
+}
+
+.btn-cancel {
+  width: 178px;
+  height: 28px;
+  margin-top: 6px;
+  border-radius: 14px;
+  background-color: #1e293b;
+  color: #94a3b8;
+  font-size: 11px;
+  text-align: center;
+}
+
+.summary {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 16px;
+}
+
+.sum-title {
+  font-size: 22px;
+  color: #f8fafc;
+  font-weight: bold;
+  margin-bottom: 12px;
+}
+
+.sum-row {
+  width: 160px;
+  height: 32px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #1e293b;
+}
+
+.sum-k {
+  font-size: 10px;
+  color: #64748b;
+}
+
+.sum-v {
+  font-size: 13px;
+  color: #e2e8f0;
+  font-weight: bold;
+}
+
+.sum-hint {
+  font-size: 8px;
+  color: #475569;
+  margin-top: 12px;
+  margin-bottom: 12px;
+}
+</style>

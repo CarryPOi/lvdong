@@ -1,0 +1,22 @@
+{
+  "name": "lvdong-watch",
+  "version": "1.0.0",
+  "description": "律动 · 小米手环9 训练监测快应用",
+  "private": true,
+  "engines": {
+    "node": ">=14"
+  },
+  "scripts": {
+    "start": "aiot server --watch --open-nuttx",
+    "build": "aiot build",
+    "release": "aiot release",
+    "watch": "aiot watch --open-nuttx"
+  },
+  "devDependencies": {
+    "@aiot-toolkit/velasim": "^0.1.23",
+    "aiot-toolkit": "2.0.5"
+  },
+  "browserslist": [
+    "chrome 65"
+  ]
+}

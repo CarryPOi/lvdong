@@ -1,0 +1,47 @@
+# build / toolchain
+phone-app/.gradle/
+phone-app/build/
+phone-app/app/build/
+phone-app/local.properties
+watch-app/node_modules/
+watch-app/build/
+watch-app/dist/
+.temp_watch-app/
+
+# reference material (official demo zip, ~40MB)
+tools/refs/
+tools/tmp_rpk_check/
+tools/ui.xml
+tools/u*.xml
+tools/now.xml
+
+# ide
+.idea/
+*.iml
+.vscode/
+
+# os
+.DS_Store
+Thumbs.db
+
+# secrets & artifacts kept out of git
+phone-app/keystore/lvdong.p12
+phone-app/keystore/lvdong.pem
+dist/
+
+# 签名材料（绝不入库）
+watch-app/sign/
+phone-app/keystore/
+phone-app/keystore.properties
+
+# 小米穿戴 SDK AAR：不公开再分发，按 tools/fetch-wearable-sdk.ps1 获取
+phone-app/app/libs/*.aar
+
+# 产物与安装包
+*.apk
+*.rpk
+astrobox*.apk
+*.log
+
+# 密钥备份
+*.bin

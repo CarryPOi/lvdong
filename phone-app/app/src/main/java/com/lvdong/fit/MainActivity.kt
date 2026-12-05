@@ -1,0 +1,106 @@
+package com.lvdong.fit
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.lvdong.fit.data.Engine
+import com.lvdong.fit.service.TrainingService
+import com.lvdong.fit.ui.LvdongRoot
+import com.lvdong.fit.ui.LvdongTheme
+
+class MainActivity : ComponentActivity() {
+
+    private data class PendingExport(val name: String, val content: String)
+
+    private var pending by mutableStateOf<PendingExport?>(null)
+
+    private val createCsv = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? ->
+        val data = pending
+        pending = null
+        if (uri == null || data == null) return@registerForActivityResult
+        runCatching {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                // BOM：让 Excel 正确识别 UTF-8 中文
+                out.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+                out.write(data.content.toByteArray(Charsets.UTF_8))
+                out.flush()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            LvdongTheme {
+                RequestPermissions()
+                LvdongRoot(Engine.get()) { name, content ->
+                    pending = PendingExport(name, content)
+                    createCsv.launch(name)
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Engine.get().refreshWearable()
+        startBridgeService()
+    }
+
+    /**
+     * 手环通道依赖本进程的 Binder 回调：应用一退到后台就被系统冻结的话，
+     * interconnect 会断。因此只要蓝牙权限齐了就常驻前台服务。
+     */
+    private fun startBridgeService() {
+        val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        val granted = needed.all {
+            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+        }
+        if (!granted) return
+        runCatching { TrainingService.start(this) }
+    }
+
+    @Composable
+    private fun RequestPermissions() {
+        val context = LocalContext.current
+        val launcher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions()
+        ) { startBridgeService() }
+
+        LaunchedEffect(Unit) {
+            val wanted = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    add(Manifest.permission.BLUETOOTH_SCAN)
+                    add(Manifest.permission.BLUETOOTH_CONNECT)
+                } else {
+                    add(Manifest.permission.ACCESS_FINE_LOCATION)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }.filter {
+                ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+            }
+            if (wanted.isNotEmpty()) launcher.launch(wanted.toTypedArray()) else startBridgeService()
+        }
+    }
+}

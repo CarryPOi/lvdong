@@ -1,0 +1,15 @@
+<script>
+/**
+ * 律动 · 应用入口
+ * 页面只有一个（pages/index），训练台/动作选择/小结都在同一页内切换，
+ * 避免跨页状态在 Vela 各页面独立 VM 中丢失。
+ */
+export default {
+  onCreate() {
+    console.log('[律动] app created')
+  },
+  onDestroy() {
+    console.log('[律动] app destroyed')
+  }
+}
+</script>
