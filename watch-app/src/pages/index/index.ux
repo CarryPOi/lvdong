@@ -24,6 +24,9 @@
       <input type="button" class="btn-primary" value="按计划开始" @click="startPlanned" if="{{hasPlan}}" />
       <input type="button" class="btn-secondary" value="自由训练" @click="startFree" />
       <input type="button" class="btn-mini" value="计划列表" @click="openPlans" />
+      <input type="button" class="btn-mini" value="本机心率：开" @click="toggleHr" if="{{useLocalHr}}" />
+      <input type="button" class="btn-mini" value="本机心率：关" @click="toggleHr" if="{{!useLocalHr}}" />
+      <text class="hint">{{hrDebug}} · 来源 {{hrSource}}</text>
     </div>
 
     <!-- 计划列表 -->
@@ -153,6 +156,8 @@ export default {
     restRemainText: '',
     pausedText: '',
     pendingCount: 0,
+    hrDebug: 'HR -',
+    useLocalHr: true,
     summary: {
       wallText: '00:00:00',
       activeText: '00:00:00',
@@ -177,6 +182,12 @@ export default {
     this.tickCount = 0
     this.finished = false
     this.persistAt = 0
+    this.hrCalls = 0
+    this.hrZero = 0
+    this.lastHr = 0
+    this.lastHrAt = 0
+    this.nextHrAt = 0
+    this.sending = false
 
     this.bridge = createBridge({
       open: function () {
@@ -200,7 +211,7 @@ export default {
     })
 
     this.loadLocal()
-    this.timer = setInterval(function () { self.tick() }, 200)
+    this.timer = setInterval(function () { self.tick() }, 1000)
   },
 
   onDestroy() {
@@ -231,6 +242,9 @@ export default {
     load(QUEUE_KEY, function (q) {
       self.queue = q || []
       self.pendingCount = self.queue.length
+    })
+    load('lvdong_local_hr', function (v) {
+      if (v === true || v === false) self.useLocalHr = v
     })
     load(ACTIVE_KEY, function (data) {
       if (!data) return
@@ -287,13 +301,28 @@ export default {
   },
 
   sendPending() {
-    if (!this.connected || !this.queue.length) return
+    if (!this.connected || !this.queue.length || this.sending) return
+    const frames = []
     for (let i = 0; i < this.queue.length; i++) {
       const s = deserialize(JSON.stringify(this.queue[i]))
       if (!s) continue
-      const frames = syncFrames(s)
-      for (let j = 0; j < frames.length; j++) this.bridge.resend(frames[j])
+      const list = syncFrames(s)
+      for (let j = 0; j < list.length; j++) frames.push(list[j])
     }
+    if (!frames.length) return
+    this.sending = true
+    const self = this
+    let index = 0
+    const pump = function () {
+      if (!self.connected || index >= frames.length) {
+        self.sending = false
+        return
+      }
+      self.bridge.resend(frames[index])
+      index++
+      setTimeout(pump, 80)
+    }
+    pump()
   },
 
   // ---------------- 通道 ----------------
@@ -336,23 +365,35 @@ export default {
   tick() {
     const now = Date.now()
     this.clock = beijingClock(now)
-    this.tickCount++
 
-    if (this.s && this.s.state !== 'paused') {
-      if (this.tickCount % 5 === 0) {
-        const bpm = readHr()
-        if (bpm > 0) {
-          this.hrText = '' + bpm
-          const z = zoneOf(bpm, this.maxHr)
-          this.zoneName = z.name
-          this.zoneColor = z.color
-          this.hrSource = '手环'
-          addHrSample(this.s, bpm, now)
-        } else if (this.phoneHr > 0 && now - this.phoneHrAt < 5000) {
-          this.hrText = '' + this.phoneHr
-          const z2 = zoneOf(this.phoneHr, this.maxHr)
+    if (this.s && this.s.state !== 'paused' && this.s.state !== 'summary' && this.useLocalHr && now >= this.nextHrAt) {
+      this.hrCalls++
+      const bpm = readHr()
+      if (bpm > 0) {
+        this.hrZero = 0
+        this.lastHr = bpm
+        this.lastHrAt = now
+        this.nextHrAt = now + 5000
+        this.hrText = '' + bpm
+        const z = zoneOf(bpm, this.maxHr)
+        this.zoneName = z.name
+        this.zoneColor = z.color
+        this.hrSource = '手环'
+        addHrSample(this.s, bpm, now)
+      } else {
+        this.hrZero++
+        this.nextHrAt = now + (this.hrZero >= 3 ? 15000 : 5000)
+        if (this.lastHr > 0 && now - this.lastHrAt < 20000) {
+          this.hrText = '' + this.lastHr
+          const z2 = zoneOf(this.lastHr, this.maxHr)
           this.zoneName = z2.name
           this.zoneColor = z2.color
+          this.hrSource = '手环(保持)'
+        } else if (this.phoneHr > 0 && now - this.phoneHrAt < 5000) {
+          this.hrText = '' + this.phoneHr
+          const z3 = zoneOf(this.phoneHr, this.maxHr)
+          this.zoneName = z3.name
+          this.zoneColor = z3.color
           this.hrSource = '手机'
         } else {
           this.hrText = '--'
@@ -361,6 +402,21 @@ export default {
           this.hrSource = '--'
         }
       }
+      this.hrDebug = 'HR ' + this.hrCalls + ' · ' + (this.lastHr > 0 ? this.lastHr : '--')
+    } else if (this.s && this.s.state !== 'paused' && this.s.state !== 'summary' && !this.useLocalHr) {
+      if (this.phoneHr > 0 && now - this.phoneHrAt < 5000) {
+        this.hrText = '' + this.phoneHr
+        const zp = zoneOf(this.phoneHr, this.maxHr)
+        this.zoneName = zp.name
+        this.zoneColor = zp.color
+        this.hrSource = '手机'
+        addHrSample(this.s, this.phoneHr, now)
+      } else {
+        this.hrText = '--'
+        this.zoneName = '待机'
+        this.zoneColor = '#475569'
+        this.hrSource = '手机'
+      }
     }
 
     if (this.s) {
@@ -368,10 +424,33 @@ export default {
       if (this.s.state === 'summary' && this.phase === 'train' && !this.finished) {
         this.finishSession()
       }
-      if (this.phase === 'train' && now - this.persistAt > 5000) {
+      if (this.phase === 'train' && now - this.persistAt > 20000) {
         this.persistAt = now
         this.persistActive()
       }
+    }
+  },
+
+  resetHr() {
+    this.hrCalls = 0
+    this.hrZero = 0
+    this.lastHr = 0
+    this.lastHrAt = 0
+    this.nextHrAt = 0
+    this.hrDebug = 'HR 0'
+  },
+
+  toggleHr() {
+    this.useLocalHr = !this.useLocalHr
+    save('lvdong_local_hr', this.useLocalHr)
+    if (!this.useLocalHr) {
+      this.hrText = '--'
+      this.zoneName = '待机'
+      this.zoneColor = '#475569'
+      this.hrSource = '手机'
+      this.hrDebug = '本机心率已关闭'
+    } else {
+      this.resetHr()
     }
   },
 
@@ -413,6 +492,7 @@ export default {
     this.activePlanId = plan.id
     this.s = createSession({ plan: plan, exercises: this.exercises, now: Date.now(), maxHr: this.maxHr })
     this.finished = false
+    this.resetHr()
     this.phase = 'train'
     this.applySnapshot()
     this.persistActive()
@@ -424,6 +504,7 @@ export default {
     if (this.s && this.s.state !== 'summary') return
     this.s = createSession({ plan: null, exercises: this.exercises, now: Date.now(), maxHr: this.maxHr })
     this.finished = false
+    this.resetHr()
     this.phase = 'train'
     this.applySnapshot()
     this.persistActive()
@@ -565,7 +646,7 @@ export default {
   },
 
   vibrateShort() {
-    try { vibrator.vibrate({ mode: 'short', fail: function () {} }) } catch (e) {}
+    try { vibrator.vibrate({ fail: function () {} }) } catch (e) {}
   },
 
   toast(msg) {

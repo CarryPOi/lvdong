@@ -455,5 +455,5 @@ export function addHrSample(s, bpm, now) {
   const last = s.hr.length ? s.hr[s.hr.length - 1] : null
   if (last && now - last.t < 900) return
   s.hr.push({ t: now, bpm: bpm })
-  if (s.hr.length > 7200) s.hr.shift()
+  if (s.hr.length > 3600) s.hr.shift()
 }
