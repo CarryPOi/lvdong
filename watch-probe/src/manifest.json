@@ -1,8 +1,8 @@
 {
   "package": "com.lvdong.hrprobe",
-  "name": "连续心率",
-  "versionName": "1.2.0",
-  "versionCode": 3,
+  "name": "连续采样",
+  "versionName": "1.3.0",
+  "versionCode": 4,
   "minPlatformVersion": 1200,
   "icon": "/common/logo.png",
   "simulationVersion": "default",

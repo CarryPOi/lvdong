@@ -1,7 +1,7 @@
 <template>
   <div class="page">
     <div class="top">
-      <text class="title">连续心率</text>
+      <text class="title">连续采样 v1.3</text>
       <text class="sub">{{running ? seconds + 's' : '待机'}}</text>
     </div>
 
@@ -10,173 +10,85 @@
       <text class="hr" if="{{hr !== '--'}}">{{hr}}</text>
       <text class="unit">BPM</text>
     </div>
-    <text class="method">{{method}}</text>
-    <text class="line">回调 {{count}} · 错误 {{errors}}</text>
-    <text class="line">{{info}}</text>
-    <text class="line">{{nativeMethods}}</text>
-    <text class="err" if="{{lastError !== ''}}">{{lastError}}</text>
-    <text class="last" if="{{last !== ''}}">last: {{last}}</text>
+
+    <text class="line">调用 {{calls}} · 有效 {{hits}} · 零值 {{zeros}}</text>
+    <text class="line">模块 {{moduleStatus}}</text>
+    <text class="line">最后 {{last}}</text>
+    <text class="hint2">先开系统「运动」里的 HIIT 或自由训练，退出到表盘保持后台，再开本探针</text>
 
     <div class="spacer"></div>
-    <input type="button" class="btn" value="A. subscribeSample" @click="tryA" />
-    <input type="button" class="btn" value="B. native.subscribe(obj)" @click="tryB" />
-    <input type="button" class="btn" value="C. native.subscribe(0,cb)" @click="tryC" />
-    <input type="button" class="btn btn-stop" value="停止 / 退订" @click="stopAll" />
-    <text class="hint">订阅后不要点别的；30 秒自动停</text>
+    <input type="button" class="btn btn-stop" value="停止" @click="toggle" if="{{running}}" />
+    <input type="button" class="btn" value="开始 1Hz 采样" @click="toggle" if="{{!running}}" />
+    <text class="hint">5 分钟自动停止 · 观察 LED 是否常亮</text>
   </div>
 </template>
 
 <script>
 let health = null
-let native = null
-let active = ''
-let timer2 = null
 
 export default {
   private: {
     running: false,
     seconds: 0,
     hr: '--',
-    count: 0,
-    errors: 0,
-    method: '-',
-    lastError: '',
-    last: '',
-    info: '加载中',
-    nativeMethods: ''
+    calls: 0,
+    hits: 0,
+    zeros: 0,
+    last: '-',
+    moduleStatus: '加载中'
   },
 
   onInit() {
     try {
       health = require('@service.health')
-      this.info = health ? 'module OK' : 'module NULL'
+      this.moduleStatus = health ? 'OK' : 'NULL'
     } catch (e) {
-      this.info = 'import ERR'
-    }
-    if (health) {
-      native = health.nativeInst || null
-      try {
-        this.info = 'keys: ' + Object.keys(health).join(',')
-      } catch (e) {}
-      if (native) {
-        try {
-          const names = Object.getOwnPropertyNames(Object.getPrototypeOf(native))
-          this.nativeMethods = 'native: ' + names.join(',')
-        } catch (e) {
-          this.nativeMethods = 'native: ?'
-        }
-      } else {
-        this.nativeMethods = 'native: null'
-      }
+      health = null
+      this.moduleStatus = 'ERR'
     }
     this.timer = setInterval(() => this.tick(), 1000)
   },
 
   onDestroy() {
     if (this.timer) clearInterval(this.timer)
-    this.stopAll()
+    this.running = false
   },
 
   tick() {
     if (!this.running) return
+    if (this.seconds >= 300) {
+      this.running = false
+      return
+    }
     this.seconds++
-    if (this.seconds >= 30) this.stopAll()
+    this.calls++
+    try {
+      const v = health && typeof health.get_hr === 'function' ? Number(health.get_hr()) : 0
+      if (v > 0) {
+        this.hits++
+        this.hr = '' + Math.round(v)
+        this.last = this.hr
+      } else {
+        this.zeros++
+      }
+    } catch (e) {
+      this.zeros++
+      this.last = 'ERR'
+    }
   },
 
-  begin(name) {
-    this.stopAll()
+  toggle() {
+    if (this.running) {
+      this.running = false
+      return
+    }
     this.running = true
     this.seconds = 0
+    this.calls = 0
+    this.hits = 0
+    this.zeros = 0
     this.hr = '--'
-    this.count = 0
-    this.errors = 0
-    this.lastError = ''
-    this.last = ''
-    this.method = name
-    active = name
-  },
-
-  onSample(d) {
-    let v = 0
-    if (typeof d === 'number') {
-      v = d
-    } else if (d && typeof d === 'object') {
-      v = d.heartRate || d.hr || d.bpm || d.value || 0
-      if (v && typeof v === 'object') v = v.heartRate || v.hr || v.value || 0
-    }
-    if (v > 0) {
-      this.hr = '' + v
-      this.count++
-    }
-    let text = ''
-    try { text = JSON.stringify(d) } catch (e) { text = 'obj' }
-    if (text.length > 40) text = text.substring(0, 40) + '...'
-    this.last = text
-  },
-
-  onFail(d, code) {
-    this.errors++
-    let text = ''
-    try { text = JSON.stringify(d) } catch (e) { text = '' + d }
-    this.lastError = 'fail ' + code + ' ' + text
-  },
-
-  tryA() {
-    this.begin('A subscribeSample')
-    if (health && typeof health.subscribeSample === 'function') {
-      try {
-        health.subscribeSample({
-          dataType: 0,
-          callback: (d) => this.onSample(d),
-          fail: (d, c) => this.onFail(d, c)
-        })
-      } catch (e) {
-        this.onFail('' + e, -1)
-      }
-    } else {
-      this.lastError = 'no subscribeSample'
-    }
-  },
-
-  tryB() {
-    this.begin('B native.subscribe(obj)')
-    if (native && typeof native.subscribe === 'function') {
-      try {
-        if (typeof native.init === 'function') native.init()
-        native.subscribe({
-          dataType: 0,
-          callback: (d) => this.onSample(d),
-          fail: (d, c) => this.onFail(d, c)
-        })
-      } catch (e) {
-        this.onFail('' + e, -1)
-      }
-    } else {
-      this.lastError = 'no native.subscribe'
-    }
-  },
-
-  tryC() {
-    this.begin('C native.subscribe(0,cb)')
-    if (native && typeof native.subscribe === 'function') {
-      try {
-        if (typeof native.init === 'function') native.init()
-        native.subscribe(0, (d) => this.onSample(d))
-      } catch (e) {
-        this.onFail('' + e, -1)
-      }
-    } else {
-      this.lastError = 'no native.subscribe'
-    }
-  },
-
-  stopAll() {
-    if (!this.running && !active) return
-    this.running = false
-    active = ''
-    try { if (health && typeof health.unsubscribeSample === 'function') health.unsubscribeSample() } catch (e) {}
-    try { if (native && typeof native.unsubscribe === 'function') native.unsubscribe() } catch (e) {}
-    try { if (native && typeof native.uninit === 'function') native.uninit() } catch (e) {}
+    this.last = '-'
   }
 }
 </script>
@@ -197,7 +109,7 @@ export default {
 }
 
 .title {
-  font-size: 18px;
+  font-size: 17px;
   color: #f8fafc;
   font-weight: bold;
 }
@@ -210,12 +122,12 @@ export default {
 .hr-box {
   flex-direction: row;
   align-items: flex-end;
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 .hr {
-  font-size: 62px;
-  line-height: 64px;
+  font-size: 64px;
+  line-height: 66px;
   color: #22c55e;
   font-weight: bold;
 }
@@ -231,27 +143,17 @@ export default {
   margin-bottom: 10px;
 }
 
-.method {
-  font-size: 11px;
-  color: #38bdf8;
-  margin-bottom: 4px;
-}
-
 .line {
-  font-size: 8px;
+  font-size: 9px;
   color: #94a3b8;
-  margin-bottom: 2px;
+  margin-bottom: 3px;
 }
 
-.err {
+.hint2 {
   font-size: 8px;
-  color: #ef4444;
-}
-
-.last {
-  font-size: 8px;
-  color: #64748b;
-  margin-top: 2px;
+  color: #f59e0b;
+  margin-top: 8px;
+  line-height: 12px;
 }
 
 .spacer {
@@ -260,24 +162,24 @@ export default {
 
 .btn {
   width: 176px;
-  height: 40px;
-  margin-top: 4px;
-  border-radius: 20px;
-  background-color: #1e293b;
-  color: #e2e8f0;
-  font-size: 12px;
+  height: 44px;
+  border-radius: 22px;
+  background-color: #22c55e;
+  color: #06121f;
+  font-size: 15px;
+  font-weight: bold;
   text-align: center;
 }
 
 .btn-stop {
-  background-color: #111827;
-  color: #f87171;
+  background-color: #1e293b;
+  color: #e2e8f0;
 }
 
 .hint {
   font-size: 8px;
   color: #475569;
-  margin-top: 4px;
+  margin-top: 6px;
   text-align: center;
 }
 </style>
