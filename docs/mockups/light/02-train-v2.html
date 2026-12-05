@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="light.css"></head>
+<body>
+<div class="phone">
+  <div class="statusbar"><span>9:41</span><span class="right">5G&nbsp;&nbsp;▮▮▮&nbsp;&nbsp;100%</span></div>
+  <div class="app">
+    <div class="row between">
+      <span class="kicker blue">SESSION · 训练中</span>
+      <span class="kicker">默认训练 · 22:31</span>
+    </div>
+
+    <div class="mt12">
+      <div class="kicker">TOTAL · 总时长</div>
+      <div class="timer mt6">00:12:34</div>
+    </div>
+
+    <div class="ecg-card mt14">
+      <div class="row between">
+        <span class="kicker">ECG · 实时心率</span>
+        <div class="row gap8">
+          <span class="ecg-bpm">128</span>
+          <span class="unit" style="margin:0 2px 0 0">BPM</span>
+          <span class="pill">燃脂</span>
+        </div>
+      </div>
+      <div class="ecg-grid mt8">
+        <svg class="ecg-svg" viewBox="0 0 330 92" preserveAspectRatio="none">
+          <path d="M0,58 L10,58 C13,52 17,52 20,58 L30,58 L34,62 L37,20 L41,78 L45,54 L52,56 C56,46 62,46 66,52 L74,56 L80,58
+                   L90,58 C93,52 97,52 100,58 L110,58 L114,62 L117,20 L121,78 L125,54 L132,56 C136,46 142,46 146,52 L154,56 L160,58
+                   L170,58 C173,52 177,52 180,58 L190,58 L194,62 L197,20 L201,78 L205,54 L212,56 C216,46 222,46 226,52 L234,56 L240,58
+                   L250,58 C253,52 257,52 260,58 L270,58 L274,62 L277,20 L281,78 L285,54 L292,56 C296,46 302,46 306,52 L314,56 L320,58 L330,58"
+                fill="none" stroke="#E11D48" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="306" cy="52" r="6" fill="none" stroke="#FECDD3" stroke-width="2"/>
+          <circle cx="306" cy="52" r="2.6" fill="#E11D48"/>
+        </svg>
+      </div>
+      <div class="row between small" style="margin-top:6px">
+        <span>25 mm/s · 10 mm/mV</span>
+        <span>平均 132 · 最高 154</span>
+      </div>
+    </div>
+
+    <div class="card mt12" style="padding:14px 16px">
+      <div class="row between">
+        <span class="kicker">SET 02 / 06</span>
+        <span class="kicker">动作 1 / 2</span>
+      </div>
+      <div style="margin-top:4px">
+        <div class="ex">深蹲</div>
+        <div class="sub">第 2 / 3 组 · 目标 10 次 · 60 kg</div>
+      </div>
+
+      <div class="segbar mt12">
+        <span class="done"></span>
+        <span class="cur"></span>
+        <span></span>
+        <span></span>
+        <span></span>
+        <span></span>
+      </div>
+      <div class="row between small" style="margin-top:5px">
+        <span>已完 1 组</span><span>剩余 5 组</span>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="row between">
+        <div>
+          <div class="kicker">本组计时</div>
+          <div class="timer-set mt4">00:45</div>
+        </div>
+        <div style="text-align:right">
+          <div class="kicker">组后休息</div>
+          <div class="timer-rest mt4">90s</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card tight mt10">
+      <div class="row between">
+        <span class="kicker">TIMELINE · 时间轴</span>
+        <span class="small">预计 32:00</span>
+      </div>
+      <div class="tlwrap mt10">
+        <div class="tlbar">
+          <span class="tlseg set" style="width:9%"></span>
+          <span class="tlseg rest" style="width:5%"></span>
+          <span class="tlseg cur" style="width:8%"></span>
+          <span class="tlseg rest" style="width:5%"></span>
+          <span class="tlseg future" style="width:8%"></span>
+          <span class="tlseg rest" style="width:5%"></span>
+          <span class="tlseg future" style="width:8%"></span>
+          <span class="tlseg rest" style="width:5%"></span>
+          <span class="tlseg future" style="width:8%"></span>
+          <span class="tlseg rest" style="width:5%"></span>
+          <span class="tlseg future" style="width:8%"></span>
+          <span class="tlseg rest" style="width:5%"></span>
+          <span class="tlseg future" style="width:8%"></span>
+          <span class="tlseg end" style="width:13%"></span>
+        </div>
+        <div class="tlnow" style="left:18%"></div>
+      </div>
+      <div class="tlaxis">
+        <span>00:00</span>
+        <span class="now" style="left:18%">NOW 12:34</span>
+        <span class="right">32:00</span>
+      </div>
+      <div class="legend2 mt6">
+        <span><i class="blue"></i>做组 07:14</span>
+        <span><i class="pale"></i>休息 05:20</span>
+        <span><i class="gray"></i>未进行</span>
+      </div>
+    </div>
+
+    <div class="spacer"></div>
+
+    <div class="btn-primary">结束本组</div>
+    <div class="row gap8 mt10">
+      <div class="btn-secondary flex">跳过本组</div>
+      <div class="btn-secondary flex">换动作</div>
+      <div class="btn-secondary flex">暂停</div>
+    </div>
+    <div class="endlink">结束训练</div>
+  </div>
+</div>
+</body></html>

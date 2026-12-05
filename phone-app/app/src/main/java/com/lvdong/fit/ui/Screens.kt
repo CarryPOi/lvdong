@@ -1,15 +1,19 @@
 package com.lvdong.fit.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,11 +22,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -37,24 +39,55 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lvdong.fit.ble.BleState
 import com.lvdong.fit.core.Exercise
+import com.lvdong.fit.core.Plan
+import com.lvdong.fit.core.PlanExercise
+import com.lvdong.fit.core.PlanSet
 import com.lvdong.fit.core.Session
 import com.lvdong.fit.core.SetRecord
 import com.lvdong.fit.core.Zone
 import com.lvdong.fit.data.Engine
+import com.lvdong.fit.data.LivePhase
+import com.lvdong.fit.data.LiveUi
 import com.lvdong.fit.data.UiState
-import com.lvdong.fit.ble.BleState
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
 
-enum class MainTab(val label: String) {
-    TRAIN("训练"),
-    HISTORY("历史"),
-    SETTINGS("设置")
+private val Ink = Color(0xFF0A0A0A)
+private val Paper = Color(0xFFFFFFFF)
+private val Soft = Color(0xFFF3F4F6)
+private val Line = Color(0xFFE5E7EB)
+private val Blue = Color(0xFF2563EB)
+private val BlueSoft = Color(0xFF93C5FD)
+private val BluePale = Color(0xFFDBEAFE)
+private val GrayText = Color(0xFF6B7280)
+private val GrayMuted = Color(0xFF9CA3AF)
+private val Red = Color(0xFFE11D48)
+private val RedSoft = Color(0xFFFECDD3)
+
+enum class MainTab(val num: String, val label: String) {
+    TRAIN("00", "训练"),
+    PLANS("01", "计划"),
+    HISTORY("02", "历史"),
+    SETTINGS("03", "设置")
 }
 
 @Composable
@@ -62,744 +95,1681 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
     val s by engine.state.collectAsStateWithLifecycle()
     var tab by remember { mutableStateOf(MainTab.TRAIN) }
     var detail by remember { mutableStateOf<Session?>(null) }
-    var showPicker by remember { mutableStateOf(false) }
+    var editor by remember { mutableStateOf<Plan?>(null) }
+    var picker by remember { mutableStateOf(false) }
+
+    val trainingFocus = s.sessionActive && s.liveInfo != null
+    val showBottom = detail == null && editor == null && !trainingFocus
+
+    LaunchedEffect(trainingFocus) {
+        if (trainingFocus) tab = MainTab.TRAIN
+    }
 
     Column(
         Modifier
             .fillMaxSize()
-            .background(BgColor)
+            .background(Soft)
             .statusBarsPadding()
     ) {
-        TopHeader(s)
         Box(Modifier.weight(1f)) {
             when {
+                editor != null -> PlanEditorScreen(
+                    plan = editor!!,
+                    onBack = { editor = null },
+                    onSave = {
+                        engine.savePlan(it)
+                        engine.setActivePlan(it.id)
+                        editor = null
+                    }
+                )
+
                 detail != null -> DetailScreen(
                     session = detail!!,
                     onBack = { detail = null },
-                    onExport = {
-                        onExportCsv("律动-${formatTime(it.startedAtMs)}.csv", engine.sessionCsv(it))
-                    },
+                    onExport = { onExportCsv("律动-${formatTime(it.startedAtMs)}.csv", engine.sessionCsv(it)) },
                     onDelete = {
                         engine.deleteSession(it.id)
                         detail = null
                     }
                 )
 
-                tab == MainTab.TRAIN -> TrainScreen(s, engine) { showPicker = true }
+                trainingFocus -> TrainingScreen(
+                    s = s,
+                    engine = engine,
+                    onPickExercise = { picker = true }
+                )
+
+                tab == MainTab.TRAIN -> HomeScreen(
+                    s = s,
+                    engine = engine,
+                    onStartFree = { engine.startFree() },
+                    onOpenPlans = { tab = MainTab.PLANS },
+                    onEditPlan = { editor = it }
+                )
+
+                tab == MainTab.PLANS -> PlansScreen(
+                    s = s,
+                    engine = engine,
+                    onEdit = { editor = it },
+                    onNew = { editor = newPlan() }
+                )
+
                 tab == MainTab.HISTORY -> HistoryScreen(
                     sessions = s.sessions,
                     onOpen = { detail = it },
-                    onExportAll = {
-                        onExportCsv("律动-全部训练.csv", engine.allSessionsCsv())
-                    }
+                    onExportAll = { onExportCsv("律动-全部训练.csv", engine.allSessionsCsv()) }
                 )
 
-                else -> SettingsScreen(s, engine) {
-                    onExportCsv("律动-全部训练.csv", engine.allSessionsCsv())
-                }
+                else -> SettingsScreen(
+                    s = s,
+                    engine = engine,
+                    onExportAll = { onExportCsv("律动-全部训练.csv", engine.allSessionsCsv()) }
+                )
             }
         }
-        BottomBar(tab) {
-            tab = it
-            detail = null
+        if (showBottom) {
+            BottomBar(tab) {
+                detail = null
+                editor = null
+                tab = it
+            }
         }
     }
 
-    if (showPicker) {
+    if (picker) {
         ExercisePickerDialog(
             exercises = s.exercises,
-            currentId = s.exerciseId,
-            onDismiss = { showPicker = false },
+            currentId = s.liveInfo?.exerciseName ?: null,
+            onDismiss = { picker = false },
             onPick = {
-                engine.pickExercise(it.id)
-                showPicker = false
+                engine.switchExercise(it.id)
+                picker = false
             }
         )
     }
 }
 
+private fun newPlan(): Plan = Plan(
+    id = UUID.randomUUID().toString(),
+    name = "新计划",
+    defaultRestSeconds = 90,
+    exercises = emptyList()
+)
+
+// ------------------------------------------------------------------ common
+
 @Composable
-private fun TopHeader(s: UiState) {
-    Row(
-        Modifier
+private fun Kicker(text: String, blue: Boolean = false) {
+    Text(
+        text.uppercase(),
+        color = if (blue) Blue else GrayText,
+        fontSize = 9.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.5.sp
+    )
+}
+
+@Composable
+private fun CardBox(
+    modifier: Modifier = Modifier,
+    padding: Int = 16,
+    content: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(22.dp)
+    Box(
+        modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .clip(shape)
+            .background(Paper)
+            .border(1.dp, Line, shape)
+            .padding(padding.dp)
     ) {
-        Column(Modifier.weight(1f)) {
-            Text("律动", color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text("LVDONG · 小米手环9 训练监测", color = TextMuted, fontSize = 10.sp)
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(s.clock, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (s.serviceConnected) AccentColor else DangerColor)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    if (s.serviceConnected) "手环通道正常" else "手环通道未连接",
-                    color = TextMuted,
-                    fontSize = 10.sp
-                )
-            }
-        }
+        content()
     }
+}
+
+@Composable
+private fun PrimaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(RoundedCornerShape(26.dp))
+            .background(Ink)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
+    }
+}
+
+@Composable
+private fun SecondaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(24.dp)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(shape)
+            .background(Paper)
+            .border(1.dp, Line, shape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun SmallButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        modifier
+            .height(36.dp)
+            .clip(shape)
+            .background(Paper)
+            .border(1.dp, Line, shape)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = GrayText, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun TextLink(text: String, color: Color = Blue, onClick: () -> Unit) {
+    Text(
+        text,
+        color = color,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier.clickable { onClick() }
+    )
+}
+
+@Composable
+private fun Divider() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+}
+
+@Composable
+private fun StatusDot(active: Boolean, color: Color = if (active) Blue else GrayMuted) {
+    Box(Modifier.size(6.dp).clip(CircleShape).background(color))
 }
 
 @Composable
 private fun BottomBar(current: MainTab, onSelect: (MainTab) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(CardColor2)
-            .navigationBarsPadding()
-            .padding(6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        MainTab.entries.forEach { t ->
-            val selected = t == current
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (selected) AccentColor.copy(alpha = 0.18f) else Color.Transparent)
-                    .clickable { onSelect(t) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    t.label,
-                    color = if (selected) AccentColor else TextMuted,
-                    fontSize = 14.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                )
+    Column {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(Paper)
+                .navigationBarsPadding()
+                .padding(start = 6.dp, end = 6.dp, top = 7.dp, bottom = 8.dp)
+        ) {
+            MainTab.entries.forEach { t ->
+                val active = t == current
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelect(t) }
+                        .padding(vertical = 3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        Modifier
+                            .width(13.dp)
+                            .height(2.dp)
+                            .background(if (active) Blue else Color.Transparent)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(t.num, color = if (active) Blue else GrayMuted, fontSize = 8.sp, letterSpacing = 1.2.sp)
+                    Spacer(Modifier.height(1.dp))
+                    Text(t.label, color = if (active) Blue else GrayMuted, fontSize = 10.sp)
+                }
             }
         }
     }
 }
 
-// ---------------------------------------------------------------- 训练页
+// ------------------------------------------------------------------ home
 
 @Composable
-private fun TrainScreen(s: UiState, engine: Engine, onPickExercise: () -> Unit) {
+private fun HomeScreen(
+    s: UiState,
+    engine: Engine,
+    onStartFree: () -> Unit,
+    onOpenPlans: () -> Unit,
+    onEditPlan: (Plan) -> Unit
+) {
+    val plan = s.plans.firstOrNull { it.id == s.activePlanId } ?: s.plans.firstOrNull()
+    val planSets = plan?.totalSets ?: 0
     val scroll = rememberScrollState()
-    // 开始/结束训练时卡片顺序会切换，滚回顶部避免内容被裁切
-    LaunchedEffect(s.sessionActive) { scroll.scrollTo(0) }
+    val week = remember(s.sessions) { weekStats(s.sessions) }
+
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(scroll)
-            .padding(horizontal = 14.dp)
+            .padding(horizontal = 22.dp)
     ) {
-        if (s.error != null) {
-            ErrorCard(s.error) { engine.clearError() }
-        }
-
-        // 训练中把训练台放最上面，保证「记录/暂停/结束」首屏可见；空闲时先看连接状态
-        if (s.sessionActive) {
-            TrainingCard(s, engine, onPickExercise)
-            Spacer(Modifier.height(12.dp))
-            ConnectionCard(s, engine)
-        } else {
-            ConnectionCard(s, engine)
-            Spacer(Modifier.height(12.dp))
-            TrainingCard(s, engine, onPickExercise)
-        }
-        if (s.lastSummary != null && !s.sessionActive) {
-            Spacer(Modifier.height(12.dp))
-            SectionCard {
-                Text("上次训练", color = TextSecondary, fontSize = 12.sp)
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    StatCell("时长", formatDuration(s.lastSummary!!.durationMs))
-                    StatCell("平均", "${s.lastSummary!!.avgHr}", "BPM")
-                    StatCell("最高", "${s.lastSummary!!.maxHr}", "BPM")
-                    StatCell("组数", "${s.lastSummary!!.sets}")
-                }
-                Spacer(Modifier.height(8.dp))
-                Text("明细已保存到「历史」，可查看曲线与导出 CSV", color = TextMuted, fontSize = 10.sp)
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-    }
-}
-
-@Composable
-private fun ErrorCard(message: String, onDismiss: () -> Unit) {
-    SectionCard(Modifier.padding(vertical = 8.dp)) {
+        Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("!", color = DangerColor, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("律动", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(8.dp))
-            Text(message, color = TextPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-        }
-        Spacer(Modifier.height(6.dp))
-        TextButton(onClick = onDismiss) { Text("知道了", color = InfoColor, fontSize = 12.sp) }
-    }
-}
-
-@Composable
-private fun ConnectionCard(s: UiState, engine: Engine) {
-    SectionCard {
-        Text("设备与心率", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            StatusDot(s.serviceConnected)
-            Spacer(Modifier.width(6.dp))
-            val node = s.node
-            Text(
-                if (node != null) "手环：${node.name.ifBlank { node.id }}" else "手环：未发现已连接设备",
-                color = TextPrimary,
-                fontSize = 13.sp,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            when (s.wearAppInstalled) {
-                true -> "手环快应用「律动」已安装"
-                false -> "手环快应用未安装（请按安装说明侧载 rpk）"
-                null -> "手环快应用状态未知"
-            },
-            color = TextMuted,
-            fontSize = 10.sp
-        )
-
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            StatusDot(s.hr > 0)
-            Spacer(Modifier.width(6.dp))
-            Text("心率来源：${s.hrSource}", color = TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            Text(bleStateText(s.bleState), color = TextMuted, fontSize = 10.sp)
-        }
-
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = { engine.refreshWearable() },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(10.dp)
-            ) { Text("刷新手环", fontSize = 12.sp) }
-            OutlinedButton(
-                onClick = { engine.launchWearApp() },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(10.dp)
-            ) { Text("打开手环界面", fontSize = 12.sp) }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = { engine.startScan(false) },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(10.dp)
-            ) { Text("扫描心率广播", fontSize = 12.sp) }
-            OutlinedButton(
-                onClick = { engine.startScan(true) },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(10.dp)
-            ) { Text("全量扫描", fontSize = 12.sp) }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("演示模式（无手环也能看图表）", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-            Switch(checked = s.demo, onCheckedChange = { engine.setDemo(it) })
-        }
-
-        if (s.devices.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Text("发现的心率设备（点按连接）", color = TextMuted, fontSize = 10.sp)
-            s.devices.forEach { d ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { engine.connectHr(d.address) }
-                        .padding(vertical = 8.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(d.name.ifBlank { "未命名设备" }, color = TextPrimary, fontSize = 12.sp)
-                        Text(d.address, color = TextMuted, fontSize = 9.sp)
-                    }
-                    Text(
-                        if (d.hasHeartRateService) "心率服务 ✓" else "RSSI ${d.rssi}",
-                        color = if (d.hasHeartRateService) AccentColor else TextMuted,
-                        fontSize = 9.sp
-                    )
-                }
-            }
-        }
-        Text(
-            "提示：手环需在「设置」里开启心率广播；连接由小米运动健康负责，本 App 不抢占配对。",
-            color = TextMuted,
-            fontSize = 9.sp,
-            modifier = Modifier.padding(top = 8.dp)
-        )
-    }
-}
-
-@Composable
-private fun TrainingCard(s: UiState, engine: Engine, onPickExercise: () -> Unit) {
-    SectionCard {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                if (s.hr > 0) "${s.hr}" else "--",
-                color = if (s.hr > 0) zoneColor(s.zone) else TextMuted,
-                fontSize = 56.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(" BPM", color = TextMuted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
+            Text("LVDONG // TRAINING", color = GrayMuted, fontSize = 8.sp, letterSpacing = 1.4.sp)
             Spacer(Modifier.weight(1f))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(s.zone.label, color = zoneColor(s.zone), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(s.bleState is BleState.Connected)
+                Spacer(Modifier.width(5.dp))
                 Text(
-                    when {
-                        !s.sessionActive -> "未开始"
-                        s.paused -> "已暂停"
-                        else -> "训练中"
-                    },
-                    color = TextMuted,
-                    fontSize = 10.sp
+                    if (s.bleState is BleState.Connected) "已连接" else "未连接",
+                    color = GrayText,
+                    fontSize = 9.sp
                 )
             }
         }
-        if (s.hrHistory.size >= 2) {
-            HrSparkline(s.hrHistory, zoneColor(s.zone))
+
+        Spacer(Modifier.height(22.dp))
+        Kicker("00 / TODAY · 今日")
+        Spacer(Modifier.height(10.dp))
+        Text(
+            buildAnnotatedString {
+                append("今天还有\n")
+                withStyle(SpanStyle(color = Blue)) { append("$planSets 组") }
+                append("，慢慢来。")
+            },
+            color = Ink,
+            fontSize = 38.sp,
+            lineHeight = 46.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-1.2).sp
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            if (plan != null) "${plan.name} · ${plan.exercises.size} 个动作 · 休息 ${plan.defaultRestSeconds}s"
+            else "还没有计划 · 先去「计划」新建一套",
+            color = GrayText,
+            fontSize = 12.sp,
+            lineHeight = 20.sp
+        )
+
+        Spacer(Modifier.height(18.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+            HomeStat("动作", if (plan != null) "${plan.exercises.size}" else "0")
+            HomeStat("组数", "$planSets")
+            HomeStat("预计", if (planSets > 0) "${planSets * 3}" else "0", "分")
         }
 
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            StatCell("动作", s.exerciseName)
-            StatCell("已完成", "${s.setIndex}", "组")
-            StatCell("时长", formatDuration(s.elapsedMs))
+        Spacer(Modifier.height(18.dp))
+        if (plan != null) {
+            PrimaryButton("开始训练 →") { engine.startPlan(plan.id) }
+            Spacer(Modifier.height(10.dp))
+        } else {
+            PrimaryButton("新建计划 →") {
+                onEditPlan(newPlan())
+            }
+            Spacer(Modifier.height(10.dp))
         }
-        if (s.restLeftMs > 0) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "组间休息 ${formatShortDuration(s.restLeftMs)}",
-                color = InfoColor,
-                fontSize = 13.sp,
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center
-            )
+        SecondaryButton("自由训练") { onStartFree() }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
+            TextLink("计划管理") { onOpenPlans() }
+            if (plan != null) TextLink("编辑计划") { onEditPlan(plan) }
+        }
+
+        Spacer(Modifier.height(20.dp))
+        CardBox(padding = 16) {
+            Column {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Kicker("STREAK · 本周")
+                    Text("最近 7 天", color = GrayMuted, fontSize = 9.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("${week.count}", color = Ink, fontSize = 44.sp, fontWeight = FontWeight.Bold, letterSpacing = (-2).sp)
+                    Spacer(Modifier.width(4.dp))
+                    Text("次", color = GrayMuted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 6.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "${week.totalText} · 平均 ${week.avgHr}",
+                        color = GrayText,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(bottom = 7.dp)
+                    )
+                }
+                WeekSparkline(week.values, Modifier.fillMaxWidth().height(58.dp).padding(top = 10.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("周一", color = GrayMuted, fontSize = 8.sp)
+                    Text("周三", color = GrayMuted, fontSize = 8.sp)
+                    Text("周五", color = GrayMuted, fontSize = 8.sp)
+                    Text("周日", color = GrayMuted, fontSize = 8.sp)
+                }
+            }
         }
 
         Spacer(Modifier.height(14.dp))
-        if (!s.sessionActive) {
-            Button(
-                onClick = { engine.startSession(s.exerciseId) },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(26.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentColor, contentColor = Color(0xFF06121F))
-            ) { Text("开始训练", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
-        } else {
-            Button(
-                onClick = { engine.recordSet() },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(26.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentColor, contentColor = Color(0xFF06121F))
-            ) { Text("记录一组", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = { engine.undoSet() }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                    Text("撤销", fontSize = 12.sp)
-                }
-                OutlinedButton(onClick = onPickExercise, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                    Text("换动作", fontSize = 12.sp)
-                }
-                OutlinedButton(
-                    onClick = { engine.setPaused(!s.paused) },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text(if (s.paused) "继续" else "暂停", fontSize = 12.sp) }
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = { engine.endSession() },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerColor)
-            ) { Text("结束训练", fontSize = 13.sp) }
-        }
-
-        if (s.liveSets.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            Text("本次记录", color = TextMuted, fontSize = 10.sp)
-            s.liveSets.reversed().take(6).forEach { set ->
-                SetRow(set)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SetRow(set: SetRecord) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text("第 ${set.index} 组", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.width(56.dp))
-        Text(set.exerciseName, color = TextPrimary, fontSize = 11.sp, modifier = Modifier.weight(1f))
-        Text(
-            if (set.avgHr > 0) "均 ${set.avgHr} / 峰 ${set.maxHr}" else "无心率",
-            color = if (set.avgHr > 0) TextSecondary else TextMuted,
-            fontSize = 10.sp
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(formatShortDuration(set.durationMs), color = TextMuted, fontSize = 10.sp)
-    }
-}
-
-private fun bleStateText(state: BleState): String = when (state) {
-    BleState.Idle -> "未连接"
-    BleState.Scanning -> "扫描中…"
-    is BleState.Connecting -> "连接中…"
-    BleState.Connected -> "已连接"
-    is BleState.Failed -> "异常"
-}
-
-@Composable
-private fun StatusDot(ok: Boolean) {
-    Box(
-        Modifier
-            .size(8.dp)
-            .clip(CircleShape)
-            .background(if (ok) AccentColor else DangerColor)
-    )
-}
-
-// ---------------------------------------------------------------- 历史
-
-@Composable
-private fun HistoryScreen(
-    sessions: List<Session>,
-    onOpen: (Session) -> Unit,
-    onExportAll: () -> Unit
-) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp)
-    ) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("训练历史", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = onExportAll) { Text("导出全部 CSV", color = InfoColor, fontSize = 11.sp) }
-        }
-        if (sessions.isEmpty()) {
-            SectionCard {
-                Text("还没有训练记录", color = TextSecondary, fontSize = 14.sp)
-                Spacer(Modifier.height(6.dp))
-                Text("在「训练」页点开始训练，或打开演示模式体验。", color = TextMuted, fontSize = 11.sp)
-            }
-        } else {
-            sessions.forEach { session ->
-                SectionCard(Modifier.padding(bottom = 10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(formatTime(session.startedAtMs), color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                "${session.sets.size} 组 · ${session.exerciseCount} 个动作",
-                                color = TextMuted,
-                                fontSize = 10.sp
-                            )
-                        }
-                        Text(formatDuration(session.elapsedMs), color = AccentColor, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        StatCell("平均", "${session.avgHr}", "BPM")
-                        StatCell("最高", "${session.peakHr}", "BPM")
-                        StatCell("采样", "${session.hr.size}", "点")
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "查看曲线与明细 →",
-                        color = InfoColor,
-                        fontSize = 11.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpen(session) }
-                            .padding(vertical = 6.dp),
-                        textAlign = TextAlign.End
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-    }
-}
-
-// ---------------------------------------------------------------- 详情
-
-@Composable
-private fun DetailScreen(
-    session: Session,
-    onBack: () -> Unit,
-    onExport: (Session) -> Unit,
-    onDelete: (Session) -> Unit
-) {
-    var confirmDelete by remember { mutableStateOf(false) }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp)
-    ) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("← 返回", color = InfoColor, fontSize = 12.sp) }
+        val last = s.sessions.firstOrNull()
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Kicker("LAST · 上次")
             Text(
-                formatTime(session.startedAtMs),
-                color = TextPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Center
-            )
-            TextButton(onClick = { onExport(session) }) { Text("导出", color = InfoColor, fontSize = 12.sp) }
-        }
-
-        SectionCard {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                StatCell("时长", formatDuration(session.elapsedMs))
-                StatCell("平均", "${session.avgHr}", "BPM")
-                StatCell("最高", "${session.peakHr}", "BPM")
-                StatCell("组数", "${session.sets.size}")
-            }
-            Spacer(Modifier.height(12.dp))
-            HrSessionChart(session)
-            Spacer(Modifier.height(12.dp))
-            Text("心率区间分布", color = TextSecondary, fontSize = 12.sp)
-            Spacer(Modifier.height(8.dp))
-            ZoneDistributionBar(Zone.distribution(session.hr, session.maxHr))
-        }
-
-        Spacer(Modifier.height(12.dp))
-        SectionCard {
-            Text("动作汇总", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            session.byExercise().forEach { agg ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(agg.exerciseName, color = TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    Text("${agg.sets} 组", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.width(56.dp))
-                    Text("均 ${agg.avgHr} / 峰 ${agg.maxHr}", color = TextMuted, fontSize = 10.sp)
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        SectionCard {
-            Text("每组明细", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            if (session.sets.isEmpty()) {
-                Text("本次没有记录组数", color = TextMuted, fontSize = 11.sp)
-            } else {
-                session.sets.forEach { SetRow(it) }
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-        TextButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) {
-            Text("删除这条记录", color = DangerColor, fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(20.dp))
-    }
-
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("删除训练记录") },
-            text = { Text("删除后不可恢复，确定吗？") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    onDelete(session)
-                }) { Text("删除", color = DangerColor) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
-            }
-        )
-    }
-}
-
-// ---------------------------------------------------------------- 设置
-
-@Composable
-private fun SettingsScreen(s: UiState, engine: Engine, onExportAll: () -> Unit) {
-    var confirmClear by remember { mutableStateOf(false) }
-    var showAdd by remember { mutableStateOf(false) }
-
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp)
-    ) {
-        SectionCard(Modifier.padding(vertical = 4.dp)) {
-            Text("心率区间", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Text("最大心率 ${s.maxHr} BPM", color = TextPrimary, fontSize = 13.sp)
-            Slider(
-                value = s.maxHr.toFloat(),
-                onValueChange = { engine.setMaxHr(it.toInt()) },
-                valueRange = 120f..220f
-            )
-            Text(
-                "参考：Tanaka 公式 208 - 0.7 × 年龄。区间按最大心率的 60/70/80/90% 划分。",
-                color = TextMuted,
+                if (last != null) "${formatTime(last.startedAtMs)} · ${formatDuration(last.elapsedMs)}" else "暂无记录",
+                color = GrayMuted,
                 fontSize = 9.sp
             )
         }
 
+        if (s.error != null) {
+            Spacer(Modifier.height(12.dp))
+            CardBox(padding = 12) {
+                Column {
+                    Text(s.error!!, color = Color(0xFFDC2626), fontSize = 11.sp)
+                    Spacer(Modifier.height(4.dp))
+                    TextLink("知道了", GrayText) { engine.clearError() }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun HomeStat(label: String, value: String, unit: String = "") {
+    Column {
+        Text(label, color = GrayMuted, fontSize = 9.sp)
+        Spacer(Modifier.height(3.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(value, color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
+            if (unit.isNotEmpty()) {
+                Text(unit, color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(bottom = 3.dp, start = 2.dp))
+            }
+        }
+    }
+}
+
+private data class WeekStat(val count: Int, val totalText: String, val avgHr: Int, val values: List<Long>)
+
+private fun weekStats(sessions: List<Session>): WeekStat {
+    val now = System.currentTimeMillis()
+    val week = sessions.filter { it.startedAtMs >= now - 7L * 24 * 3600 * 1000 }
+    val total = week.sumOf { it.elapsedMs }
+    val avg = if (week.isEmpty()) 0 else week.sumOf { it.avgHr } / week.size
+    val zone = ZoneId.of("Asia/Shanghai")
+    val today = LocalDate.now(zone)
+    val values = (6 downTo 0).map { offset ->
+        val date = today.minusDays(offset.toLong())
+        week.filter {
+            Instant.ofEpochMilli(it.startedAtMs).atZone(zone).toLocalDate() == date
+        }.sumOf { it.elapsedMs }
+    }
+    return WeekStat(week.size, formatShortDuration(total), avg, values)
+}
+
+@Composable
+private fun WeekSparkline(values: List<Long>, modifier: Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val baseline = h - 2.dp.toPx()
+        val max = values.maxOrNull()?.coerceAtLeast(1L) ?: 1L
+        if (values.isEmpty()) {
+            drawLine(Color(0xFFE5E7EB), Offset(0f, baseline), Offset(w, baseline), 1.5.dp.toPx())
+            return@Canvas
+        }
+        if (values.size == 1) {
+            val ratio = (values[0].toFloat() / max).coerceIn(0.15f, 1f)
+            val top = baseline - ratio * (h - 10.dp.toPx())
+            drawLine(Blue, Offset(w / 2, baseline), Offset(w / 2, top), 7.dp.toPx(), StrokeCap.Round)
+            drawCircle(Blue, 3.5.dp.toPx(), Offset(w / 2, top))
+            return@Canvas
+        }
+        val stepX = w / (values.size - 1)
+        val path = Path()
+        values.forEachIndexed { i, v ->
+            val x = i * stepX
+            val y = baseline - (v.toFloat() / max) * (h - 8.dp.toPx())
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, Blue, style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        val lastX = (values.size - 1) * stepX
+        val lastY = baseline - (values.last().toFloat() / max) * (h - 8.dp.toPx())
+        drawCircle(Blue, 3.dp.toPx(), Offset(lastX, lastY))
+    }
+}
+
+// ------------------------------------------------------------------ training
+
+@Composable
+private fun TrainingScreen(s: UiState, engine: Engine, onPickExercise: () -> Unit) {
+    val info = s.liveInfo ?: return
+    LaunchedEffect(info.phase) {
+        if (info.phase == LivePhase.SUMMARY) engine.endSession()
+    }
+    val scroll = rememberScrollState()
+    val avg = if (s.hrHistory.isEmpty()) 0 else s.hrHistory.sum() / s.hrHistory.size
+    val peak = s.hrHistory.maxOrNull() ?: 0
+
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(scroll)
+                .padding(horizontal = 22.dp)
+        ) {
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Kicker("SESSION · 训练中", blue = true)
+            Kicker("${info.planName} · ${if (info.planId.isEmpty()) "自由" else "计划"}")
+        }
+
         Spacer(Modifier.height(12.dp))
-        SectionCard {
-            Text("组间休息", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(60, 90, 120, 180).forEach { sec ->
-                    OutlinedButton(
-                        onClick = { engine.setRestSeconds(sec) },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = if (s.restSeconds == sec) AccentColor else TextSecondary
+        Kicker("TOTAL · 总时长")
+        Text(
+            formatDuration(info.totalElapsedMs),
+            color = Ink,
+            fontSize = 38.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-1.8).sp,
+            modifier = Modifier.padding(top = 5.dp)
+        )
+
+        Spacer(Modifier.height(14.dp))
+        CardBox(padding = 12) {
+            Column {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Kicker("ECG · 实时心率")
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        if (s.hr > 0) "${s.hr}" else "--",
+                        color = if (s.hr > 0) Ink else GrayMuted,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-1.2).sp
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text("BPM", color = GrayMuted, fontSize = 9.sp)
+                    Spacer(Modifier.width(7.dp))
+                    ZonePill(s.zone)
+                }
+                EcgTrace(
+                    bpm = s.hr,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .padding(top = 8.dp)
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("25 mm/s · 10 mm/mV", color = GrayMuted, fontSize = 9.sp)
+                    Text("平均 $avg · 最高 $peak", color = GrayMuted, fontSize = 9.sp)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        CardBox(padding = 12) {
+            Column {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Kicker("SET ${"%02d".format(info.setIndex)} / ${"%02d".format(info.planSets.coerceAtLeast(info.setsDone))}")
+                    Kicker("动作 ${info.exerciseIndex} / ${info.exerciseCount}")
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(info.exerciseName, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp)
+                Text(
+                    if (info.setCount > 0) "第 ${info.setIndex} / ${info.setCount} 组 · 目标 ${info.targetText}"
+                    else "第 ${info.setsDone + 1} 组 · 自由组",
+                    color = GrayText,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 3.dp)
+                )
+
+                val total = info.planSets.coerceAtLeast(0)
+                if (total > 0) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        repeat(total.coerceAtMost(12)) { i ->
+                            val done = i < info.setsDone
+                            val current = i == info.setsDone && info.phase != LivePhase.SUMMARY
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (done) Blue else if (current) BlueSoft else Color(0xFFE5E7EB))
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Kicker(if (info.phase == LivePhase.REST) "休息剩余" else "本组计时")
+                        Text(
+                            if (info.phase == LivePhase.REST) formatDuration(info.restLeftMs) else formatDuration(info.setElapsedMs),
+                            color = Ink,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-1).sp,
+                            modifier = Modifier.padding(top = 4.dp)
                         )
-                    ) { Text("${sec}s", fontSize = 11.sp) }
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Kicker("组后休息")
+                        Text(
+                            "${info.restSeconds}s",
+                            color = Blue,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 7.dp)
+                        )
+                    }
                 }
             }
         }
 
+        Spacer(Modifier.height(10.dp))
+        TimelineCard(info)
         Spacer(Modifier.height(12.dp))
-        SectionCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("动作库", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton(onClick = { showAdd = true }) { Text("+ 添加", color = InfoColor, fontSize = 11.sp) }
+        }
+
+        Column(
+            Modifier
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp, vertical = 8.dp)
+        ) {
+        PrimaryButton(
+            when (info.phase) {
+                LivePhase.READY -> "开始本组"
+                LivePhase.SET -> "结束本组"
+                LivePhase.REST -> "跳过休息"
+                LivePhase.PAUSED -> "继续"
+                LivePhase.SUMMARY -> "完成"
             }
-            s.exercises.forEach { ex ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(ex.name, color = TextPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = {
-                        engine.setExercises(s.exercises.filterNot { it.id == ex.id })
-                    }) { Text("删除", color = TextMuted, fontSize = 10.sp) }
+        ) {
+            when (info.phase) {
+                LivePhase.READY -> engine.beginSet()
+                LivePhase.SET -> engine.endSet()
+                LivePhase.REST -> engine.endRest(true)
+                LivePhase.PAUSED -> engine.setPaused(false)
+                LivePhase.SUMMARY -> engine.endSession()
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (info.phase != LivePhase.REST) {
+                SecondaryButton("跳过本组", Modifier.weight(1f)) { engine.skipSet() }
+                SecondaryButton("换动作", Modifier.weight(1f), onPickExercise)
+            }
+            if (info.phase != LivePhase.PAUSED) {
+                SecondaryButton("暂停", Modifier.weight(1f)) { engine.setPaused(true) }
+            } else {
+                SecondaryButton("继续", Modifier.weight(1f)) { engine.setPaused(false) }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "结束训练",
+            color = GrayMuted,
+            fontSize = 10.sp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { engine.endSession() }
+                .padding(vertical = 6.dp),
+            textAlign = TextAlign.Center
+        )
+        }
+    }
+}
+
+@Composable
+private fun ZonePill(zone: Zone) {
+    val color = zoneTextColor(zone)
+    Text(
+        zone.label,
+        color = color,
+        fontSize = 9.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(color.copy(alpha = 0.09f))
+            .padding(horizontal = 9.dp, vertical = 4.dp)
+    )
+}
+
+private fun zoneTextColor(zone: Zone): Color = when (zone) {
+    Zone.Z1 -> Color(0xFF0284C7)
+    Zone.Z2 -> Color(0xFF16A34A)
+    Zone.Z3 -> Color(0xFFCA8A04)
+    Zone.Z4 -> Color(0xFFEA580C)
+    Zone.Z5 -> Color(0xFFDC2626)
+    Zone.REST -> GrayMuted
+}
+
+@Composable
+private fun EcgTrace(bpm: Int, modifier: Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val minor = 8.dp.toPx()
+        val major = 40.dp.toPx()
+        var x = 0f
+        var i = 0
+        while (x <= w) {
+            drawLine(
+                if (i % 5 == 0) Color(0xFFFBCFE8) else Color(0xFFF8FAFC),
+                Offset(x, 0f), Offset(x, h), 1f
+            )
+            x += minor
+            i++
+        }
+        x = 0f
+        i = 0
+        while (x <= h) {
+            drawLine(
+                if (i % 5 == 0) Color(0xFFFBCFE8) else Color(0xFFF8FAFC),
+                Offset(0f, x), Offset(w, x), 1f
+            )
+            x += minor
+            i++
+        }
+        val baseline = h * 0.62f
+        if (bpm <= 0) {
+            drawLine(GrayMuted, Offset(0f, baseline), Offset(w, baseline), 1.5.dp.toPx())
+            return@Canvas
+        }
+        val beats = 4
+        val bw = w / beats
+        val path = Path()
+        path.moveTo(0f, baseline)
+        for (b in 0 until beats) {
+            val x0 = b * bw
+            path.lineTo(x0 + bw * 0.10f, baseline)
+            path.cubicTo(
+                x0 + bw * 0.14f, baseline - h * 0.10f,
+                x0 + bw * 0.20f, baseline - h * 0.10f,
+                x0 + bw * 0.24f, baseline
+            )
+            path.lineTo(x0 + bw * 0.34f, baseline)
+            path.lineTo(x0 + bw * 0.37f, baseline + h * 0.04f)
+            path.lineTo(x0 + bw * 0.40f, baseline - h * 0.44f)
+            path.lineTo(x0 + bw * 0.43f, baseline + h * 0.12f)
+            path.lineTo(x0 + bw * 0.46f, baseline)
+            path.lineTo(x0 + bw * 0.56f, baseline)
+            path.cubicTo(
+                x0 + bw * 0.60f, baseline - h * 0.16f,
+                x0 + bw * 0.66f, baseline - h * 0.16f,
+                x0 + bw * 0.71f, baseline
+            )
+            path.lineTo(x0 + bw, baseline)
+        }
+        drawPath(
+            path,
+            Red,
+            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawCircle(RedSoft, 6.dp.toPx(), Offset(w * 0.92f, baseline - h * 0.12f), style = Stroke(2.dp.toPx()))
+        drawCircle(Red, 2.6.dp.toPx(), Offset(w * 0.92f, baseline - h * 0.12f))
+    }
+}
+
+private data class TimelineSeg(val weight: Float, val color: Color)
+
+private fun buildTimeline(info: LiveUi): Pair<List<TimelineSeg>, Float> {
+    val segs = mutableListOf<TimelineSeg>()
+    var doneWeight = 0f
+    info.sets.forEach { set ->
+        val w = set.durationMs.coerceAtLeast(3000L).toFloat()
+        segs.add(TimelineSeg(w, Blue))
+        doneWeight += w
+    }
+    info.rests.forEach { rest ->
+        val w = rest.durationMs.coerceAtLeast(2000L).toFloat()
+        segs.add(TimelineSeg(w, BluePale))
+        doneWeight += w
+    }
+    if (info.phase == LivePhase.SET || info.phase == LivePhase.PAUSED) {
+        val w = info.setElapsedMs.coerceAtLeast(1L).toFloat()
+        if (info.phase == LivePhase.SET) {
+            segs.add(TimelineSeg(w, BlueSoft))
+            doneWeight += w
+        }
+    }
+    if (info.phase == LivePhase.REST) {
+        val restElapsed = (info.restPlannedMs - info.restLeftMs).coerceAtLeast(0L).toFloat()
+        if (restElapsed > 0f) {
+            segs.add(TimelineSeg(restElapsed, BluePale))
+            doneWeight += restElapsed
+        }
+    }
+    val remaining = (info.planSets - info.setsDone - if (info.phase == LivePhase.SET) 1 else 0).coerceAtLeast(0)
+    repeat(remaining) {
+        segs.add(TimelineSeg(60_000f, Color(0xFFE5E7EB)))
+    }
+    if (info.planSets == 0) {
+        segs.add(TimelineSeg(60_000f, Color(0xFFE5E7EB)))
+    }
+    val total = segs.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1f)
+    return segs to (doneWeight / total).coerceIn(0f, 1f)
+}
+
+@Composable
+private fun TimelineCard(info: LiveUi) {
+    val (segs, nowFraction) = remember(info) { buildTimeline(info) }
+    CardBox(padding = 12) {
+        Column {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Kicker("TIMELINE · 时间轴")
+                Text("已训练 ${formatDuration(info.totalElapsedMs)}", color = GrayMuted, fontSize = 9.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFFF3F4F6))
+            ) {
+                Row(Modifier.fillMaxSize()) {
+                    segs.forEach { seg ->
+                        Box(
+                            Modifier
+                                .weight(seg.weight.coerceAtLeast(1f))
+                                .fillMaxHeight()
+                                .background(seg.color)
+                        )
+                    }
+                }
+                Canvas(Modifier.fillMaxSize()) {
+                    val x = size.width * nowFraction
+                    drawLine(Ink, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                    drawCircle(Ink, 2.5.dp.toPx(), Offset(x, 0f))
+                }
+            }
+            Spacer(Modifier.height(5.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("00:00", color = GrayMuted, fontSize = 8.sp)
+                Text("NOW ${formatDuration(info.totalElapsedMs)}", color = Ink, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Text(if (info.planSets > 0) "计划 ${info.planSets} 组" else "自由训练", color = GrayMuted, fontSize = 8.sp)
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val activeNow = info.activeMs + if (info.phase == LivePhase.SET) info.setElapsedMs else 0L
+                val restNow = info.restMs + if (info.phase == LivePhase.REST) (info.restPlannedMs - info.restLeftMs).coerceAtLeast(0L) else 0L
+                TimelineLegend(Blue, "做组 ${formatDuration(activeNow)}")
+                TimelineLegend(BluePale, "休息 ${formatDuration(restNow)}")
+                TimelineLegend(Color(0xFFE5E7EB), "未进行")
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimelineLegend(color: Color, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(5.dp).clip(RoundedCornerShape(2.dp)).background(color))
+        Spacer(Modifier.width(3.dp))
+        Text(text, color = GrayText, fontSize = 8.sp)
+    }
+}
+
+// ------------------------------------------------------------------ plans
+
+@Composable
+private fun PlansScreen(s: UiState, engine: Engine, onEdit: (Plan) -> Unit, onNew: () -> Unit) {
+    val scroll = rememberScrollState()
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(scroll)
+            .padding(horizontal = 22.dp)
+    ) {
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Kicker("01 / PLANS · 计划")
+                Text("训练计划", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, modifier = Modifier.padding(top = 5.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            TextLink("＋ 新建", Blue) { onNew() }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        s.plans.forEach { plan ->
+            CardBox(modifier = Modifier.padding(bottom = 9.dp), padding = 15) {
+                Column {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(plan.name, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
+                        if (plan.id == s.activePlanId) {
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                "当前",
+                                color = Blue,
+                                fontSize = 8.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xFFF5F8FF))
+                                    .border(1.dp, Color(0xFFC9D9F8), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        plan.exercises.joinToString(" · ") { it.name }.ifBlank { "还没有动作" },
+                        color = GrayText,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                    Text(
+                        "${plan.exercises.size} 个动作 · ${plan.totalSets} 组 · 休息 ${plan.defaultRestSeconds}s",
+                        color = GrayMuted,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(top = 3.dp)
+                    )
+                    Spacer(Modifier.height(11.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Box(
+                            Modifier
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Ink)
+                                .clickable {
+                                    engine.setActivePlan(plan.id)
+                                    engine.startPlan(plan.id)
+                                }
+                                .padding(horizontal = 15.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("开始", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        TextLink("编辑", GrayText) { onEdit(plan) }
+                        if (s.plans.size > 1) {
+                            TextLink("删除", Color(0xFFDC2626)) { engine.deletePlan(plan.id) }
+                        }
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-        SectionCard {
-            Text("数据", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            TextButton(onClick = onExportAll) { Text("导出全部训练 CSV", color = InfoColor, fontSize = 12.sp) }
-            TextButton(onClick = { confirmClear = true }) { Text("清空所有训练记录", color = DangerColor, fontSize = 12.sp) }
+        Spacer(Modifier.height(6.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFFF7F8FA))
+                .border(1.dp, Color(0xFFC9D6F2), RoundedCornerShape(14.dp))
+                .clickable { onNew() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text("＋ 新建计划", color = Blue, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
 
-        Spacer(Modifier.height(12.dp))
-        SectionCard {
-            Text("安装与使用", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ------------------------------------------------------------------ plan editor
+
+@Composable
+private fun PlanEditorScreen(plan: Plan, onBack: () -> Unit, onSave: (Plan) -> Unit) {
+    var draft by remember(plan.id) { mutableStateOf(plan) }
+    var showAdd by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val scroll = rememberScrollState()
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(scroll)
+            .navigationBarsPadding()
+            .padding(horizontal = 22.dp)
+    ) {
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("‹ 返回", color = GrayText, fontSize = 11.sp, modifier = Modifier.clickable { onBack() })
+            Spacer(Modifier.weight(1f))
             Text(
-                "1. 手机安装本 APK，安装并登录「小米运动健康」，与手环配对。\n" +
-                    "2. 手环「设置 → 心率广播」打开。\n" +
-                    "3. 手环安装 com.lvdong.fit.rpk（小米运动健康 → 我的 → 关于 → Debug → 第三方应用 → Install third app）。\n" +
-                    "4. 本 App 连接心率广播后，打开手环「律动」即可开始。\n" +
-                    "注意：APK 与 rpk 必须同包名、同签名，否则手环与手机无法通信。",
-                color = TextMuted,
-                fontSize = 10.sp
+                "保存",
+                color = Blue,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable {
+                    error = when {
+                        draft.name.isBlank() -> "计划名称不能为空"
+                        draft.exercises.isEmpty() -> "至少添加 1 个动作"
+                        draft.exercises.any { it.sets.isEmpty() } -> "每个动作至少 1 组"
+                        else -> ""
+                    }
+                    if (error.isEmpty()) onSave(draft)
+                }
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Kicker("02 / EDIT · 编辑计划")
+
+        Spacer(Modifier.height(14.dp))
+        Kicker("计划名称")
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(
+            value = draft.name,
+            onValueChange = { draft = draft.copy(name = it) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp)
+        )
+
+        Spacer(Modifier.height(14.dp))
+        Kicker("默认组间休息")
+        Spacer(Modifier.height(6.dp))
+        Segmented(
+            options = listOf(60, 90, 120, 180),
+            selected = draft.defaultRestSeconds,
+            label = { "${it}s" }
+        ) { draft = draft.copy(defaultRestSeconds = it) }
+
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Kicker("动作 · ${draft.exercises.size} 个 / ${draft.totalSets} 组")
+            Text("每组目标至少填一项", color = GrayMuted, fontSize = 8.sp)
+        }
+        Spacer(Modifier.height(8.dp))
+
+        draft.exercises.forEachIndexed { index, exercise ->
+            ExerciseEditorCard(
+                exercise = exercise,
+                onChange = { updated ->
+                    draft = draft.copy(
+                        exercises = draft.exercises.mapIndexed { i, ex -> if (i == index) updated else ex }
+                    )
+                },
+                onRemove = {
+                    draft = draft.copy(exercises = draft.exercises.filterIndexed { i, _ -> i != index })
+                }
             )
             Spacer(Modifier.height(8.dp))
-            Text("版本 1.0.0 · 协议 v1 · 时间固定北京时间", color = TextMuted, fontSize = 9.sp)
         }
+
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFFF7F8FA))
+                .border(1.dp, Color(0xFFC9D6F2), RoundedCornerShape(14.dp))
+                .clickable { showAdd = true },
+            contentAlignment = Alignment.Center
+        ) {
+            Text("＋ 添加动作", color = Blue, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+
+        if (error.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text(error, color = Color(0xFFDC2626), fontSize = 10.sp)
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+
+    if (showAdd) {
+        val used = draft.exercises.map { it.exerciseId }.toSet()
+        AlertDialog(
+            onDismissRequest = { showAdd = false },
+            title = { Text("添加动作", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                    Exercise.DEFAULT.filter { it.id !in used }.forEach { ex ->
+                        Text(
+                            ex.name,
+                            color = Ink,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    draft = draft.copy(
+                                        exercises = draft.exercises + PlanExercise(
+                                            exerciseId = ex.id,
+                                            name = ex.name,
+                                            sets = listOf(PlanSet(reps = 8))
+                                        )
+                                    )
+                                    showAdd = false
+                                }
+                                .padding(vertical = 11.dp)
+                        )
+                    }
+                    if (Exercise.DEFAULT.all { it.id in used }) {
+                        Text("内置动作都加过了，可在计划里改动作名", color = GrayMuted, fontSize = 11.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAdd = false }) { Text("取消", color = GrayText) }
+            },
+            containerColor = Paper
+        )
+    }
+}
+
+@Composable
+private fun ExerciseEditorCard(exercise: PlanExercise, onChange: (PlanExercise) -> Unit, onRemove: () -> Unit) {
+    CardBox(padding = 13) {
+        Column {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(exercise.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text("删除", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.clickable { onRemove() })
+            }
+            exercise.sets.forEachIndexed { setIndex, set ->
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("第 ${setIndex + 1} 组", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.width(40.dp))
+                    NumberField(
+                        value = set.reps,
+                        onValue = { reps ->
+                            onChange(exercise.copy(sets = exercise.sets.mapIndexed { i, st -> if (i == setIndex) st.copy(reps = reps) else st }))
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text("次", color = GrayMuted, fontSize = 8.sp)
+                    DecimalField(
+                        value = set.weightKg,
+                        onValue = { kg ->
+                            onChange(exercise.copy(sets = exercise.sets.mapIndexed { i, st -> if (i == setIndex) st.copy(weightKg = kg) else st }))
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text("kg", color = GrayMuted, fontSize = 8.sp)
+                    Text(
+                        "×",
+                        color = GrayMuted,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clickable {
+                                if (exercise.sets.size > 1) {
+                                    onChange(exercise.copy(sets = exercise.sets.filterIndexed { i, _ -> i != setIndex }))
+                                }
+                            }
+                            .padding(horizontal = 2.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(7.dp))
+            Text(
+                "＋ 添加一组",
+                color = Blue,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable {
+                    val last = exercise.sets.lastOrNull()
+                    onChange(exercise.copy(sets = exercise.sets + PlanSet(reps = last?.reps ?: 8, weightKg = last?.weightKg ?: 0.0)))
+                }
+            )
+            Spacer(Modifier.height(4.dp))
+            Text("动作休息 ${if (exercise.restSeconds > 0) "${exercise.restSeconds}s" else "继承默认"}", color = GrayMuted, fontSize = 8.sp)
+        }
+    }
+}
+
+@Composable
+private fun NumberField(value: Int, onValue: (Int) -> Unit, modifier: Modifier = Modifier) {
+    OutlinedTextField(
+        value = if (value == 0) "" else value.toString(),
+        onValueChange = { text -> onValue(text.filter { it.isDigit() }.toIntOrNull() ?: 0) },
+        modifier = modifier.height(52.dp),
+        singleLine = true,
+        shape = RoundedCornerShape(9.dp),
+        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, textAlign = TextAlign.Center),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+    )
+}
+
+@Composable
+private fun DecimalField(value: Double, onValue: (Double) -> Unit, modifier: Modifier = Modifier) {
+    OutlinedTextField(
+        value = if (value <= 0.0) "" else if (value % 1.0 == 0.0) value.toInt().toString() else value.toString(),
+        onValueChange = { text ->
+            val clean = text.filter { it.isDigit() || it == '.' }
+            onValue(clean.toDoubleOrNull() ?: 0.0)
+        },
+        modifier = modifier.height(52.dp),
+        singleLine = true,
+        shape = RoundedCornerShape(9.dp),
+        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, textAlign = TextAlign.Center),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+    )
+}
+
+@Composable
+private fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFFE9EBEE))
+            .padding(3.dp)
+    ) {
+        options.forEach { option ->
+            val active = option == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (active) Paper else Color.Transparent)
+                    .clickable { onSelect(option) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label(option),
+                    color = if (active) Ink else GrayText,
+                    fontSize = 10.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                )
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ history
+
+@Composable
+private fun HistoryScreen(sessions: List<Session>, onOpen: (Session) -> Unit, onExportAll: () -> Unit) {
+    val scroll = rememberScrollState()
+    val week = remember(sessions) { weekStats(sessions) }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(scroll)
+            .padding(horizontal = 22.dp)
+    ) {
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Kicker("02 / HISTORY · 历史")
+                Text("训练记录", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, modifier = Modifier.padding(top = 5.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            TextLink("导出", Blue) { onExportAll() }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        CardBox(padding = 16) {
+            Column {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Kicker("THIS WEEK · 本周")
+                    Text("${week.count} 次训练", color = GrayMuted, fontSize = 9.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("${week.count}", color = Ink, fontSize = 40.sp, fontWeight = FontWeight.Bold, letterSpacing = (-2).sp)
+                    Spacer(Modifier.width(4.dp))
+                    Text("次", color = GrayMuted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 6.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("${week.totalText} · 平均 ${week.avgHr}", color = GrayText, fontSize = 10.sp, modifier = Modifier.padding(bottom = 7.dp))
+                }
+                WeekSparkline(week.values, Modifier.fillMaxWidth().height(58.dp).padding(top = 8.dp))
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        if (sessions.isEmpty()) {
+            Text("还没有训练记录", color = GrayMuted, fontSize = 11.sp)
+        }
+        sessions.forEach { session ->
+            CardBox(
+                modifier = Modifier
+                    .padding(bottom = 8.dp)
+                    .clickable { onOpen(session) },
+                padding = 14
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "${formatTime(session.startedAtMs)} · ${session.planName.ifBlank { "自由训练" }}",
+                            color = Ink,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "${session.sets.size} 组 · 平均 ${session.avgHr} / 最高 ${session.peakHr}",
+                            color = GrayMuted,
+                            fontSize = 9.sp,
+                            modifier = Modifier.padding(top = 3.dp)
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(formatDuration(session.elapsedMs), color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
+                        Text("查看 ›", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.padding(top = 2.dp))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ------------------------------------------------------------------ detail
+
+@Composable
+private fun DetailScreen(session: Session, onBack: () -> Unit, onExport: (Session) -> Unit, onDelete: (Session) -> Unit) {
+    val scroll = rememberScrollState()
+    val avg = session.avgHr
+    val peak = session.peakHr
+    val active = if (session.activeMs > 0) session.activeMs else session.sets.sumOf { it.durationMs }
+    val rest = if (session.restMs > 0) session.restMs else session.rests.sumOf { it.durationMs }
+    val planSets = if (session.planSets > 0) session.planSets else session.sets.size
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(scroll)
+            .navigationBarsPadding()
+            .padding(horizontal = 22.dp)
+    ) {
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("‹ 返回", color = GrayText, fontSize = 11.sp, modifier = Modifier.clickable { onBack() })
+            Spacer(Modifier.weight(1f))
+            Text(formatTime(session.startedAtMs), color = GrayMuted, fontSize = 9.sp)
+            Spacer(Modifier.weight(1f))
+            TextLink("导出", Blue) { onExport(session) }
+        }
+        Spacer(Modifier.height(6.dp))
+        Kicker("DETAIL · 训练详情")
+        Text(
+            session.planName.ifBlank { "自由训练" },
+            color = Ink,
+            fontSize = 27.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.7).sp,
+            modifier = Modifier.padding(top = 5.dp)
+        )
+        Text(
+            "${session.sets.size} 组 · ${formatShortDuration(session.elapsedMs)} · 平均 $avg BPM",
+            color = GrayMuted,
+            fontSize = 9.sp,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+
+        Spacer(Modifier.height(14.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Paper)
+                .border(1.dp, Line, RoundedCornerShape(18.dp))
+        ) {
+            DetailStat("总时长", formatDuration(session.elapsedMs), Modifier.weight(1f))
+            DetailStat("训练时长", formatDuration(active), Modifier.weight(1f))
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Paper)
+                .border(1.dp, Line, RoundedCornerShape(18.dp))
+                .padding(top = 0.dp)
+        ) {
+            DetailStat("休息总时长", formatDuration(rest), Modifier.weight(1f))
+            DetailStat("组数", "${session.sets.size} / $planSets 组", Modifier.weight(1f))
+        }
+
+        Spacer(Modifier.height(12.dp))
+        CardBox(padding = 12) {
+            Column {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Kicker("HEART RATE · 心率")
+                    Text("均 $avg · 峰 $peak", color = GrayMuted, fontSize = 9.sp)
+                }
+                HrChart(session, Modifier.fillMaxWidth().height(142.dp).padding(top = 8.dp))
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Kicker("ZONES · 区间分布")
+                    Text("组 / 休息已标注", color = GrayMuted, fontSize = 8.sp)
+                }
+                ZoneDistribution(session)
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        CardBox(padding = 12) {
+            Column {
+                Kicker("EXERCISES · 动作汇总")
+                session.byExercise().forEach { agg ->
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(agg.exerciseName, color = Ink, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                        Text(
+                            "总 ${formatShortDuration(agg.wallMs)} · 做组 ${formatShortDuration(agg.activeMs)}\n${agg.sets} 组 · 均 ${agg.avgHr} / 峰 ${agg.maxHr}",
+                            color = GrayMuted,
+                            fontSize = 9.sp,
+                            textAlign = TextAlign.End,
+                            lineHeight = 14.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        CardBox(padding = 12) {
+            Column {
+                Kicker("SETS · 每组明细")
+                Spacer(Modifier.height(4.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    Text("组", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.weight(1f))
+                    Text("组时长", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.width(58.dp), textAlign = TextAlign.End)
+                    Text("休息", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.width(52.dp), textAlign = TextAlign.End)
+                    Text("心率", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.width(54.dp), textAlign = TextAlign.End)
+                }
+                session.sets.forEach { set ->
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFF0F1F3)))
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Text("${set.exerciseName} ${set.index}", color = Ink, fontSize = 9.sp, modifier = Modifier.weight(1f))
+                        Text(formatDuration(set.durationMs), color = GrayText, fontSize = 9.sp, modifier = Modifier.width(58.dp), textAlign = TextAlign.End)
+                        Text(if (set.restBeforeMs > 0) formatShortDuration(set.restBeforeMs) else "—", color = GrayText, fontSize = 9.sp, modifier = Modifier.width(52.dp), textAlign = TextAlign.End)
+                        Text("${set.avgHr}/${set.maxHr}", color = GrayText, fontSize = 9.sp, modifier = Modifier.width(54.dp), textAlign = TextAlign.End)
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "删除这条记录",
+            color = Color(0xFFDC2626),
+            fontSize = 10.sp,
+            modifier = Modifier
+                .clickable { onDelete(session) }
+                .padding(vertical = 8.dp)
+        )
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun DetailStat(label: String, value: String, modifier: Modifier) {
+    Column(modifier.padding(12.dp)) {
+        Text(label, color = GrayMuted, fontSize = 9.sp)
+        Text(value, color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, modifier = Modifier.padding(top = 3.dp))
+    }
+}
+
+@Composable
+private fun HrChart(session: Session, modifier: Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val plotLeft = 30.dp.toPx()
+        val plotRight = w
+        val plotTop = 0f
+        val plotBottom = h
+        val minBpm = 60f
+        val maxBpm = 190f
+
+        // 区间底色
+        val bands = listOf(
+            0.90f to Color(0xFFFEF2F2),
+            0.80f to Color(0xFFFFF7ED),
+            0.70f to Color(0xFFFEFCE8),
+            0.60f to Color(0xFFF0FDF4),
+            0.00f to Color(0xFFEFF6FF)
+        )
+        var lastY = plotTop
+        bands.forEach { (pct, color) ->
+            val y = plotTop + (1f - pct) * (plotBottom - plotTop)
+            drawRect(color, Offset(plotLeft, y), androidx.compose.ui.geometry.Size(plotRight - plotLeft, lastY - y))
+            lastY = y
+        }
+
+        // 横向网格
+        listOf(0.25f, 0.5f, 0.75f).forEach { f ->
+            drawLine(Color(0xFFE5E7EB), Offset(plotLeft, plotTop + f * (plotBottom - plotTop)), Offset(plotRight, plotTop + f * (plotBottom - plotTop)), 1f)
+        }
+
+        if (session.hr.size >= 2) {
+            val t0 = session.startedAtMs.toFloat()
+            val t1 = (session.endedAtMs ?: session.hr.last().tMs).toFloat().coerceAtLeast(t0 + 1f)
+            val path = Path()
+            session.hr.forEachIndexed { i, sample ->
+                val x = plotLeft + ((sample.tMs - t0) / (t1 - t0)).coerceIn(0f, 1f) * (plotRight - plotLeft)
+                val y = plotTop + (1f - ((sample.bpm - minBpm) / (maxBpm - minBpm)).coerceIn(0f, 1f)) * (plotBottom - plotTop)
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            drawPath(path, Blue, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        } else if (session.hr.size == 1) {
+            val sample = session.hr.first()
+            val x = plotLeft + (plotRight - plotLeft) / 2f
+            val y = plotTop + (1f - ((sample.bpm - minBpm) / (maxBpm - minBpm)).coerceIn(0f, 1f)) * (plotBottom - plotTop)
+            drawCircle(Blue, 3.dp.toPx(), Offset(x, y))
+        }
+
+        // 组标记
+        session.sets.forEach { set ->
+            val t0 = session.startedAtMs.toFloat()
+            val t1 = (session.endedAtMs ?: session.hr.lastOrNull()?.tMs ?: (session.startedAtMs + 1)).toFloat().coerceAtLeast(t0 + 1f)
+            val x = plotLeft + ((set.startMs - t0) / (t1 - t0)).coerceIn(0f, 1f) * (plotRight - plotLeft)
+            drawLine(Color(0xFFD1D5DB), Offset(x, plotTop), Offset(x, plotBottom), 1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(3f, 4f)))
+        }
+    }
+}
+
+@Composable
+private fun ZoneDistribution(session: Session) {
+    val dist = remember(session) { Zone.distribution(session.hr, session.maxHr) }
+    val total = dist.values.sum().coerceAtLeast(1)
+    Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).padding(top = 2.dp)) {
+        Zone.entries.filter { it != Zone.REST }.forEach { zone ->
+            val n = dist[zone] ?: 0
+            if (n > 0) {
+                Box(
+                    Modifier
+                        .weight(n.toFloat())
+                        .fillMaxHeight()
+                        .background(zoneTextColor(zone).copy(alpha = 0.55f))
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(7.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Zone.entries.filter { it != Zone.REST }.forEach { zone ->
+            val pct = ((dist[zone] ?: 0) * 100 / total)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(5.dp).clip(RoundedCornerShape(2.dp)).background(zoneTextColor(zone).copy(alpha = 0.6f)))
+                Spacer(Modifier.width(3.dp))
+                Text("${zone.label} $pct%", color = GrayText, fontSize = 8.sp)
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ settings
+
+@Composable
+private fun SettingsScreen(s: UiState, engine: Engine, onExportAll: () -> Unit) {
+    var confirmClear by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(scroll)
+            .padding(horizontal = 22.dp)
+    ) {
+        Spacer(Modifier.height(12.dp))
+        Kicker("03 / SETTINGS · 设置")
+        Text("设置", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, modifier = Modifier.padding(top = 5.dp))
+
+        Spacer(Modifier.height(14.dp))
+        CardBox(padding = 12) {
+            Column {
+                Text("心率区间", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("最大心率", color = Ink, fontSize = 11.sp)
+                    Text("按年龄估算", color = GrayMuted, fontSize = 9.sp)
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    SmallButton("−") { engine.setMaxHr((s.maxHr - 5).coerceAtLeast(120)) }
+                    Text("${s.maxHr} BPM", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    SmallButton("＋") { engine.setMaxHr((s.maxHr + 5).coerceAtMost(210)) }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("区间按最大心率 60 / 70 / 80 / 90% 划分", color = GrayMuted, fontSize = 9.sp)
+            }
+        }
+
+        Spacer(Modifier.height(9.dp))
+        CardBox(padding = 12) {
+            Column {
+                Text("默认组间休息", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Segmented(listOf(60, 90, 120, 180), s.restSeconds, { "${it}s" }) { engine.setRestSeconds(it) }
+            }
+        }
+
+        Spacer(Modifier.height(9.dp))
+        CardBox(padding = 12) {
+            Column {
+                Text("心率设备", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(7.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StatusDot(s.bleState is BleState.Connected)
+                            Spacer(Modifier.width(6.dp))
+                            Text(bleText(s.bleState), color = Ink, fontSize = 11.sp)
+                        }
+                        Text(s.hrSource, color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(start = 12.dp, top = 2.dp))
+                    }
+                    TextLink("扫描", Blue) { engine.startScan(false) }
+                }
+                if (s.devices.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    s.devices.take(4).forEach { d ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { engine.connectHr(d.address) }.padding(vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(d.name.ifBlank { "未命名设备" }, color = Ink, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                            Text(d.address, color = GrayMuted, fontSize = 8.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text("请在手环设置中开启「心率广播」", color = GrayMuted, fontSize = 8.sp)
+            }
+        }
+
+        Spacer(Modifier.height(9.dp))
+        CardBox(padding = 12) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("演示模式", color = Ink, fontSize = 12.sp)
+                    Text("无手环时合成心率，用于预览", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 2.dp))
+                }
+                Switch(checked = s.demo, onCheckedChange = { engine.setDemo(it) })
+            }
+        }
+
+        Spacer(Modifier.height(9.dp))
+        CardBox(padding = 12) {
+            Column {
+                Text("数据", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("导出全部训练 CSV", color = Ink, fontSize = 11.sp)
+                    TextLink("导出", Blue) { onExportAll() }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("清空所有训练记录", color = Color(0xFFDC2626), fontSize = 11.sp, modifier = Modifier.clickable { confirmClear = true })
+                    Text("›", color = GrayMuted, fontSize = 12.sp)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(9.dp))
+        CardBox(padding = 12) {
+            Column {
+                Text("关于", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("版本", color = Ink, fontSize = 11.sp)
+                    Text("1.4.0", color = GrayMuted, fontSize = 10.sp)
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("手环快应用", color = Ink, fontSize = 11.sp)
+                    Text("可选 · 手机端为主", color = GrayMuted, fontSize = 9.sp)
+                }
+            }
+        }
+
         Spacer(Modifier.height(24.dp))
     }
 
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("清空训练记录") },
-            text = { Text("将删除全部训练历史，不可恢复。") },
+            title = { Text("清空训练记录？") },
+            text = { Text("会删除本机所有训练历史，不可恢复。", color = GrayText, fontSize = 12.sp) },
             confirmButton = {
                 TextButton(onClick = {
-                    confirmClear = false
                     engine.clearSessions()
-                }) { Text("清空", color = DangerColor) }
+                    confirmClear = false
+                }) { Text("清空", color = Color(0xFFDC2626)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("取消") }
-            }
-        )
-    }
-
-    if (showAdd) {
-        AddExerciseDialog(
-            onDismiss = { showAdd = false },
-            onAdd = { name ->
-                engine.setExercises(s.exercises + Exercise("custom_${System.currentTimeMillis()}", name))
-                showAdd = false
-            }
+                TextButton(onClick = { confirmClear = false }) { Text("取消", color = GrayText) }
+            },
+            containerColor = Paper
         )
     }
 }
 
-@Composable
-private fun AddExerciseDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
-    var text by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("添加动作") },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                singleLine = true,
-                label = { Text("动作名称") }
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { if (text.isNotBlank()) onAdd(text.trim()) }) { Text("添加") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
-    )
+private fun bleText(state: BleState): String = when (state) {
+    BleState.Idle -> "未连接"
+    BleState.Scanning -> "扫描中…"
+    BleState.Connected -> "已连接"
+    is BleState.Connecting -> "连接中…"
+    is BleState.Failed -> "连接失败：${state.message}"
 }
 
 @Composable
 private fun ExercisePickerDialog(
     exercises: List<Exercise>,
-    currentId: String,
+    currentId: String?,
     onDismiss: () -> Unit,
     onPick: (Exercise) -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("选择训练动作") },
+        title = { Text("切换动作", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
         text = {
-            Column {
+            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
                 exercises.forEach { ex ->
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .clickable { onPick(ex) }
-                            .padding(vertical = 10.dp),
+                            .padding(vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            ex.name,
-                            color = if (ex.id == currentId) AccentColor else TextPrimary,
-                            fontSize = 14.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (ex.id == currentId) Text("当前", color = AccentColor, fontSize = 10.sp)
+                        Text(ex.name, color = Ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        if (ex.name == currentId) Text("当前", color = Blue, fontSize = 9.sp)
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭") }
-        }
+            TextButton(onClick = onDismiss) { Text("取消", color = GrayText) }
+        },
+        containerColor = Paper
     )
 }

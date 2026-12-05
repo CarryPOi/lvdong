@@ -37,17 +37,17 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-val BgColor = Color(0xFF0B0F14)
-val CardColor = Color(0xFF111827)
-val CardColor2 = Color(0xFF0F172A)
-val StrokeColor = Color(0xFF1E293B)
-val AccentColor = Color(0xFF22C55E)
-val TextPrimary = Color(0xFFF8FAFC)
-val TextSecondary = Color(0xFF94A3B8)
-val TextMuted = Color(0xFF64748B)
-val DangerColor = Color(0xFFEF4444)
-val WarnColor = Color(0xFFF59E0B)
-val InfoColor = Color(0xFF38BDF8)
+val BgColor = Color(0xFFF3F4F6)
+val CardColor = Color(0xFFFFFFFF)
+val CardColor2 = Color(0xFFF7F8FA)
+val StrokeColor = Color(0xFFE5E7EB)
+val AccentColor = Color(0xFF2563EB)
+val TextPrimary = Color(0xFF0A0A0A)
+val TextSecondary = Color(0xFF6B7280)
+val TextMuted = Color(0xFF9CA3AF)
+val DangerColor = Color(0xFFDC2626)
+val WarnColor = Color(0xFFD97706)
+val InfoColor = Color(0xFF2563EB)
 
 fun zoneColor(zone: Zone): Color = Color(zone.colorArgb)
 

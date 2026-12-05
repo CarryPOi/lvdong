@@ -3,6 +3,9 @@ package com.lvdong.fit.data
 import android.content.Context
 import com.google.gson.GsonBuilder
 import com.lvdong.fit.core.Exercise
+import com.lvdong.fit.core.Plan
+import com.lvdong.fit.core.PlanExercise
+import com.lvdong.fit.core.PlanSet
 import com.lvdong.fit.core.Session
 import java.io.File
 
@@ -27,12 +30,24 @@ class SessionStore(context: Context) {
         val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return emptyList()
         return files.mapNotNull { f ->
             try {
-                gson.fromJson(f.readText(Charsets.UTF_8), Session::class.java)
+                val s = gson.fromJson(f.readText(Charsets.UTF_8), Session::class.java)
+                if (s == null) null else normalize(s)
             } catch (e: Exception) {
                 null
             }
         }.sortedByDescending { it.startedAtMs }
     }
+
+    /** 兼容旧版本 JSON：缺失的新字段会被 Gson 置为 null，这里补回默认值。 */
+    private fun normalize(s: Session): Session = s.copy(
+        note = s.note ?: "",
+        planId = s.planId ?: "",
+        planName = s.planName ?: "",
+        exerciseOrder = s.exerciseOrder ?: emptyList(),
+        sets = s.sets ?: emptyList(),
+        hr = s.hr ?: emptyList(),
+        rests = s.rests ?: emptyList()
+    )
 
     fun delete(id: String) {
         File(dir, "$id.json").delete()
@@ -41,6 +56,50 @@ class SessionStore(context: Context) {
     fun clear() {
         dir.listFiles()?.forEach { it.delete() }
     }
+}
+
+/** 训练计划存储：plans.json，首次启动写入默认计划。 */
+class PlanStore(context: Context) {
+
+    private val file = File(context.filesDir, "plans.json")
+    private val gson = GsonBuilder().create()
+
+    fun load(): List<Plan> {
+        if (!file.exists()) {
+            val defaults = defaultPlans()
+            save(defaults)
+            return defaults
+        }
+        return try {
+            val arr = gson.fromJson(file.readText(Charsets.UTF_8), Array<Plan>::class.java)?.toList()
+            if (arr.isNullOrEmpty()) defaultPlans() else arr
+        } catch (e: Exception) {
+            defaultPlans()
+        }
+    }
+
+    fun save(plans: List<Plan>) {
+        val safe = if (plans.isEmpty()) defaultPlans() else plans
+        file.writeText(gson.toJson(safe), Charsets.UTF_8)
+    }
+
+    fun defaultPlans(): List<Plan> = listOf(
+        Plan(
+            id = "default",
+            name = "默认训练",
+            defaultRestSeconds = 90,
+            exercises = listOf(
+                PlanExercise(
+                    "squat", "深蹲",
+                    sets = listOf(PlanSet(10, 60.0), PlanSet(10, 60.0), PlanSet(10, 60.0))
+                ),
+                PlanExercise(
+                    "bench", "卧推",
+                    sets = listOf(PlanSet(8, 50.0), PlanSet(8, 50.0), PlanSet(8, 50.0))
+                )
+            )
+        )
+    )
 }
 
 /** 轻量设置项。 */
@@ -64,6 +123,10 @@ class Settings(context: Context) {
     var lastDeviceAddress: String?
         get() = sp.getString("last_device", null)
         set(value) = sp.edit().putString("last_device", value).apply()
+
+    var activePlanId: String
+        get() = sp.getString("active_plan", "default") ?: "default"
+        set(value) = sp.edit().putString("active_plan", value).apply()
 
     var exercises: List<Exercise>
         get() {

@@ -2,7 +2,7 @@
 
 ## 版本
 
-- 版本号：`1.0.0`
+- 版本号：`1.4.0`（手机端）
 - 基线 tag：`v1.0.0-baseline`
 - 仓库：https://github.com/CarryPOi/lvdong
 - 基线 commit：见 `git log --oneline -1`
@@ -11,9 +11,13 @@
 
 | 文件 | SHA-256 |
 |---|---|
-| `dist/lvdong-phone.apk` | `904359BDFFBD023BC17E39EE3ED611AE7DB01B8164770BE809EB18EDC3DC3420` |
+| `dist/lvdong-phone.apk` | `CD420DC76B9837B612CDAD511AC204DF7BA3C109EA5F711754637066B192BE11` |
 | `dist/com.lvdong.fit.rpk` | `32DE8CC36F63F6713A6EE2949BEC0B2F8A8AFE02AEA48187302E49BCC744BB38` |
 | `phone-app/app/libs/xms-wearable-lib_1.4_release.aar` | `9C40FD1C5409BB948523D503AF71E2978AE522C35636AFE7D64F474C0F6BC195` |
+
+> v1.4 起手机端为主：计划编辑、显式开始/结束组、组间休息、心率广播、时间轴/ECG 图表。
+> 手环 rpk 仍保留，但不再是必需；连续心率由手机读取手环心率广播。
+
 
 ## 公开仓库不包含
 
