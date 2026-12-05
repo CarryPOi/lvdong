@@ -1,9 +1,9 @@
 <template>
   <div class="page">
-    <div class="topbar">
+    <div class="top">
       <div class="conn">
         <div class="dot" style="background-color: {{connected ? '#22c55e' : '#ef4444'}}"></div>
-        <text class="conn-text">{{connected ? '手机已连接' : '未连接手机'}}</text>
+        <text class="toptext">{{connected ? '已连接' : '未连接'}}</text>
       </div>
       <text class="clock">{{clock}}</text>
     </div>
@@ -11,102 +11,117 @@
     <!-- 首页 -->
     <div class="home" if="{{phase === 'home'}}">
       <text class="brand">律动</text>
-      <text class="brand-sub">LVDONG · 训练监测</text>
-      <div class="tips">
-        <text class="tip">1. 手机装「律动」并连上手环</text>
-        <text class="tip">2. 手环设置里开启「心率广播」</text>
-        <text class="tip">3. 点击开始，手机同步记录</text>
+      <text class="sub">手环独立训练</text>
+
+      <div class="card" if="{{hasPlan}}">
+        <text class="card-k">当前计划</text>
+        <text class="card-v">{{planName}}</text>
+        <text class="card-s">{{planSummary}}</text>
       </div>
-      <input type="button" class="btn-primary" value="开始训练" @click="start" />
-      <text class="home-note">训练时长与北京时间由手机校准</text>
+      <text class="pending" if="{{pendingCount > 0}}">待同步 {{pendingCount}} 场</text>
+
+      <div class="spacer"></div>
+      <input type="button" class="btn-primary" value="按计划开始" @click="startPlanned" if="{{hasPlan}}" />
+      <input type="button" class="btn-secondary" value="自由训练" @click="startFree" />
+      <input type="button" class="btn-mini" value="计划列表" @click="openPlans" />
+    </div>
+
+    <!-- 计划列表 -->
+    <div class="plans" if="{{phase === 'plans'}}">
+      <text class="title">选择计划</text>
+      <div class="plan-list">
+        <div class="plan-item" for="{{planList}}" @click="startPlan($item.id)">
+          <text class="plan-name">{{$item.name}}</text>
+          <text class="plan-meta">{{$item.meta}}</text>
+        </div>
+        <text class="empty" if="{{planList.length === 0}}">手机端还没有同步计划</text>
+      </div>
+      <input type="button" class="btn-mini" value="返回" @click="goHome" />
     </div>
 
     <!-- 训练台 -->
     <div class="train" if="{{phase === 'train'}}">
-      <div class="hr-box">
-        <text class="hr">{{hrText}}</text>
-        <text class="hr-unit">BPM</text>
+      <text class="session">{{sessionText}}</text>
+      <text class="session-label">训练总时长</text>
+
+      <div class="hr-line">
+        <text class="hr hr-empty" if="{{hrText === '--'}}">--</text>
+        <text class="hr" if="{{hrText !== '--'}}">{{hrText}}</text>
+        <text class="unit">BPM</text>
+        <text class="zone" style="color: {{zoneColor}}">{{zoneName}}</text>
       </div>
-      <div class="zone">
-        <div class="zone-dot" style="background-color: {{zoneColor}}"></div>
-        <text class="zone-name">{{zoneName}}</text>
-        <text class="pause-tag" if="{{paused}}">已暂停</text>
-      </div>
-      <text class="exercise">{{exerciseName}}</text>
-      <text class="set-info">已完成 {{setIndex}} 组</text>
-      <div class="elapsed-row">
-        <text class="elapsed-label">训练时长</text>
-        <text class="elapsed">{{elapsedText}}</text>
-      </div>
-      <text class="rest-text" if="{{restLeft > 0}}">组间休息 {{restLeftText}}</text>
-      <text class="last-text" if="{{lastSetText !== ''}}">{{lastSetText}}</text>
+
+      <text class="ex">{{exName}}</text>
+      <text class="progress">{{exProgress}} · {{setProgress}}</text>
+      <text class="target" if="{{target !== ''}}">{{target}}</text>
+
+      <text class="timer">{{stateLabel}}</text>
+      <text class="rest" if="{{restRemainText !== ''}}">{{restRemainText}}</text>
+      <text class="paused" if="{{pausedText !== ''}}">{{pausedText}}</text>
+
       <div class="spacer"></div>
-      <input type="button" class="btn-record" value="记录一组" @click="record" />
-      <div class="mini-row">
-        <input type="button" class="btn-mini" value="撤销" @click="undo" />
-        <input type="button" class="btn-mini" value="换动作" @click="openActions" />
-        <input type="button" class="btn-mini" value="暂停" if="{{!paused}}" @click="togglePause" />
-        <input type="button" class="btn-mini" value="继续" if="{{paused}}" @click="togglePause" />
+
+      <input type="button" class="btn-primary" value="开始本组" @click="mainAction" if="{{state === 'ready'}}" />
+      <input type="button" class="btn-primary" value="结束本组" @click="mainAction" if="{{state === 'set'}}" />
+      <input type="button" class="btn-primary" value="跳过休息" @click="mainAction" if="{{state === 'rest'}}" />
+      <input type="button" class="btn-primary" value="继续" @click="mainAction" if="{{state === 'paused'}}" />
+
+      <div class="row">
+        <input type="button" class="btn-mini" value="跳过本组" @click="skip" if="{{state !== 'rest'}}" />
+        <input type="button" class="btn-mini" value="换动作" @click="openActions" if="{{state !== 'rest'}}" />
+        <input type="button" class="btn-mini" value="暂停" @click="togglePause" if="{{state !== 'paused'}}" />
       </div>
-      <input type="button" class="btn-end" value="结束训练" @click="end" />
+      <input type="button" class="btn-end" value="结束训练" @click="endTrain" />
     </div>
 
-    <!-- 动作选择 -->
+    <!-- 自由训练换动作 -->
     <div class="actions" if="{{phase === 'actions'}}">
-      <text class="sheet-title">选择训练动作</text>
-      <div class="sheet-list">
-        <div class="sheet-item" for="{{exercises}}" @click="pickAction($item.id)">
-          <text class="sheet-item-text">{{$item.name}}</text>
-          <text class="sheet-item-mark" if="{{$item.id === exerciseId}}">✓</text>
+      <text class="title">切换动作</text>
+      <div class="plan-list">
+        <div class="plan-item" for="{{exPageItems}}" @click="pickExercise($item.id, $item.name)">
+          <text class="plan-name">{{$item.name}}</text>
         </div>
       </div>
-      <input type="button" class="btn-cancel" value="取消" @click="closeActions" />
+      <div class="row">
+        <input type="button" class="btn-mini" value="上一页" @click="prevEx" if="{{exHasPrev}}" />
+        <input type="button" class="btn-mini" value="下一页" @click="nextEx" if="{{exHasNext}}" />
+      </div>
+      <input type="button" class="btn-mini" value="返回" @click="backTrain" />
     </div>
 
     <!-- 小结 -->
     <div class="summary" if="{{phase === 'summary'}}">
-      <text class="sum-title">训练完成</text>
-      <div class="sum-row">
-        <text class="sum-k">时长</text>
-        <text class="sum-v">{{summary.duration}}</text>
-      </div>
-      <div class="sum-row">
-        <text class="sum-k">平均心率</text>
-        <text class="sum-v">{{summary.avgHr}} BPM</text>
-      </div>
-      <div class="sum-row">
-        <text class="sum-k">最高心率</text>
-        <text class="sum-v">{{summary.maxHr}} BPM</text>
-      </div>
-      <div class="sum-row">
-        <text class="sum-k">组数</text>
-        <text class="sum-v">{{summary.sets}} 组</text>
-      </div>
-      <text class="sum-hint">明细与图表已同步到手机</text>
-      <input type="button" class="btn-primary" value="返回首页" @click="goHome" />
+      <text class="title">训练完成</text>
+      <div class="sum-row"><text class="k">总时长</text><text class="v">{{summary.wallText}}</text></div>
+      <div class="sum-row"><text class="k">训练时长</text><text class="v">{{summary.activeText}}</text></div>
+      <div class="sum-row"><text class="k">休息总时长</text><text class="v">{{summary.restText}}</text></div>
+      <div class="sum-row"><text class="k">组数（完成/计划）</text><text class="v">{{summary.sets}} / {{summary.planSets}}</text></div>
+      <div class="sum-row"><text class="k">平均/最高心率</text><text class="v">{{summary.avgHr}} / {{summary.maxHr}}</text></div>
+      <text class="pending" if="{{summary.pending > 0}}">已保存 · 待同步 {{summary.pending}} 场</text>
+      <div class="spacer"></div>
+      <input type="button" class="btn-primary" value="完成" @click="goHome" />
     </div>
   </div>
 </template>
 
 <script>
 import { createBridge } from '../../common/bridge'
-import { formatDuration, formatRest, beijingClock } from '../../common/format'
+import { formatDuration, beijingClock } from '../../common/format'
+import { load, save } from '../../common/store'
+import { normalizePlan, defaultPlan, planStats, DEFAULT_EXERCISES } from '../../common/plan'
+import { readHr, zoneOf } from '../../common/hr'
+import {
+  createSession, beginSet, endSet, endRest, skipSet, pauseSession, resumeSession,
+  switchExercise, endSession, snapshot, syncFrames, serialize, deserialize,
+  addHrSample
+} from '../../common/session'
 import brightness from '@system.brightness'
 import vibrator from '@system.vibrator'
 import prompt from '@system.prompt'
-import storage from '@system.storage'
 
-const DEFAULT_EXERCISES = [
-  { id: 'squat', name: '深蹲' },
-  { id: 'bench', name: '卧推' },
-  { id: 'deadlift', name: '硬拉' },
-  { id: 'pullup', name: '引体向上' },
-  { id: 'row', name: '划船' },
-  { id: 'press', name: '肩推' },
-  { id: 'curl', name: '弯举' },
-  { id: 'plank', name: '平板支撑' },
-  { id: 'run', name: '跑步' }
-]
+const ACTIVE_KEY = 'lvdong_session_v1'
+const QUEUE_KEY = 'lvdong_queue_v1'
+const PLANS_KEY = 'lvdong_plans_v1'
 
 export default {
   private: {
@@ -116,66 +131,76 @@ export default {
     hrText: '--',
     zoneName: '待机',
     zoneColor: '#475569',
-    exerciseId: 'squat',
-    exerciseName: '深蹲',
-    setIndex: 0,
-    totalSets: 0,
-    elapsedText: '00:00:00',
-    paused: false,
-    restLeft: 0,
-    restLeftText: '00:00',
-    lastSetText: '',
+    hrSource: '--',
+    hasPlan: false,
+    planName: '',
+    planSummary: '',
+    activePlanId: '',
+    plans: [],
+    planList: [],
+    exPageItems: [],
+    exPage: 0,
+    exHasPrev: false,
+    exHasNext: false,
     exercises: DEFAULT_EXERCISES,
+    sessionText: '00:00:00',
+    exName: '自由训练',
+    exProgress: '',
+    setProgress: '',
+    target: '',
+    stateLabel: '',
+    state: 'ready',
+    restRemainText: '',
+    pausedText: '',
+    pendingCount: 0,
     summary: {
-      duration: '00:00:00',
+      wallText: '00:00:00',
+      activeText: '00:00:00',
+      restText: '00:00:00',
+      sets: 0,
+      planSets: 0,
       avgHr: 0,
       maxHr: 0,
-      sets: 0
+      pending: 0
     }
   },
 
   onInit() {
     const self = this
-    this.pending = []
-    this.baseElapsed = 0
-    this.baseAt = Date.now()
-    this.clockOffset = 0
-    this.restBase = 0
-    this.restAt = Date.now()
+    this.s = null
+    this.phoneHr = 0
+    this.phoneHrAt = 0
+    this.maxHr = 190
+    this.queue = []
+    this.plans = []
+    this.hasPlan = false
     this.tickCount = 0
+    this.finished = false
+    this.persistAt = 0
 
     this.bridge = createBridge({
       open: function () {
         self.connected = true
-        self.sendFrame('hello', { app: 'lvdong-watch', ver: '1.0.0' })
-        self.flushPending()
+        self.sendFrame('hello', { app: 'lvdong-watch', ver: '1.2.0' })
+        self.sendPending()
+        if (!self.plans.length) self.sendFrame('plan_request', {})
       },
-      close: function () {
-        self.connected = false
-      },
-      error: function () {
-        self.connected = false
-      },
-      message: function (msg) {
-        self.onMessage(msg)
-      },
-      sendfail: function (data) {
-        if (data && data.frame) self.enqueue(data.frame)
-      }
+      close: function () { self.connected = false },
+      error: function () { self.connected = false },
+      message: function (msg) { self.onMessage(msg) },
+      sendfail: function () {}
     })
 
     this.bridge.ready(function (ok) {
       self.connected = ok
       if (ok) {
-        self.sendFrame('hello', { app: 'lvdong-watch', ver: '1.0.0' })
-        self.flushPending()
+        self.sendFrame('hello', { app: 'lvdong-watch', ver: '1.2.0' })
+        self.sendPending()
       }
     })
 
-    this.restorePending()
-    this.timer = setInterval(function () {
-      self.tick()
-    }, 200)
+    this.loadLocal()
+    this.timer = setInterval(function () { self.tick() }, 200)
   },
 
   onDestroy() {
@@ -184,281 +209,367 @@ export default {
       this.timer = null
     }
     this.keepScreenOn(false)
-    this.savePending()
+    this.persistActive()
   },
 
   onHide() {
-    this.savePending()
+    this.persistActive()
   },
 
-  // ---------- 通道 ----------
-  sendFrame(type, payload) {
+  // ---------------- 本地数据 ----------------
+  loadLocal() {
     const self = this
-    this.bridge.send(type, payload, function (ok, frame) {
-      if (!ok) self.enqueue(frame)
+    load(PLANS_KEY, function (plans) {
+      if (plans && plans.length) {
+        self.plans = plans.map(normalizePlan).filter(function (p) { return p.exercises.length > 0 })
+      } else {
+        self.plans = [defaultPlan()]
+      }
+      self.activePlanId = self.plans[0].id
+      self.applyPlans()
+    })
+    load(QUEUE_KEY, function (q) {
+      self.queue = q || []
+      self.pendingCount = self.queue.length
+    })
+    load(ACTIVE_KEY, function (data) {
+      if (!data) return
+      const s = deserialize(JSON.stringify(data))
+      if (s && s.state !== 'summary') {
+        self.s = s
+        self.phase = 'train'
+        self.applySnapshot()
+        self.keepScreenOn(true)
+      }
     })
   },
 
-  enqueue(frame) {
-    if (!frame || !frame.cid) return
-    for (let i = 0; i < this.pending.length; i++) {
-      if (this.pending[i].cid === frame.cid) return
+  applyPlans() {
+    const list = []
+    for (let i = 0; i < this.plans.length; i++) {
+      const p = this.plans[i]
+      const st = planStats(p)
+      list.push({ id: p.id, name: p.name, meta: st.exercises + ' 动作 · ' + st.sets + ' 组' })
     }
-    this.pending.push(frame)
-    if (this.pending.length > 40) this.pending.shift()
-    this.savePending()
-  },
-
-  flushPending() {
-    if (!this.pending.length) return
-    const list = this.pending.slice(0)
-    this.pending = []
-    const self = this
-    for (let i = 0; i < list.length; i++) {
-      ;(function (frame) {
-        self.bridge.resend(frame, function (ok) {
-          if (!ok) self.enqueue(frame)
-        })
-      })(list[i])
-    }
-  },
-
-  savePending() {
-    try {
-      storage.set({ key: 'lvdong_pending', value: JSON.stringify(this.pending || []) })
-    } catch (e) {
-      // ignore
+    this.planList = list
+    this.hasPlan = this.plans.length > 0
+    if (this.hasPlan) {
+      let active = null
+      for (let i = 0; i < this.plans.length; i++) {
+        if (this.plans[i].id === this.activePlanId) active = this.plans[i]
+      }
+      if (!active) active = this.plans[0]
+      this.activePlanId = active.id
+      this.planName = active.name
+      const st = planStats(active)
+      this.planSummary = st.exercises + ' 动作 · ' + st.sets + ' 组'
+    } else {
+      this.activePlanId = ''
+      this.planName = ''
+      this.planSummary = ''
     }
   },
 
-  restorePending() {
-    const self = this
-    try {
-      storage.get({
-        key: 'lvdong_pending',
-        success: function (data) {
-          if (!data || !data.data) return
-          try {
-            const arr = JSON.parse(data.data)
-            if (arr && arr.length) {
-              self.pending = arr
-              self.flushPending()
-            }
-          } catch (e) {
-            // ignore
-          }
-        },
-        fail: function () {}
-      })
-    } catch (e) {
-      // ignore
+  savePlans() {
+    save(PLANS_KEY, this.plans)
+  },
+
+  persistActive() {
+    if (this.s) save(ACTIVE_KEY, JSON.parse(serialize(this.s)))
+  },
+
+  queueSession(s) {
+    const data = JSON.parse(serialize(s))
+    this.queue.unshift(data)
+    if (this.queue.length > 3) this.queue = this.queue.slice(0, 3)
+    save(QUEUE_KEY, this.queue)
+    this.pendingCount = this.queue.length
+  },
+
+  sendPending() {
+    if (!this.connected || !this.queue.length) return
+    for (let i = 0; i < this.queue.length; i++) {
+      const s = deserialize(JSON.stringify(this.queue[i]))
+      if (!s) continue
+      const frames = syncFrames(s)
+      for (let j = 0; j < frames.length; j++) this.bridge.resend(frames[j])
     }
+  },
+
+  // ---------------- 通道 ----------------
+  sendFrame(type, payload) {
+    this.bridge.send(type, payload)
   },
 
   onMessage(msg) {
     if (!msg || !msg.t) return
-    if (msg.v && msg.v !== 1) {
-      console.log('[律动] 协议版本不匹配: ' + msg.v)
-    }
-    if (msg.t === 'state') this.applyState(msg)
-    else if (msg.t === 'exercises') {
-      if (msg.list && msg.list.length) this.exercises = msg.list
-    } else if (msg.t === 'summary') this.applySummary(msg)
-    else if (msg.t === 'ack') {
-      if (msg.ok === false && msg.msg) this.toast(msg.msg)
-    }
-  },
-
-  applyState(m) {
-    if (this.phase === 'home' || this.phase === 'summary') {
-      // 手机在后台恢复会话时，只有非首页才切训练台
-      if (this.phase === 'summary') return
-    }
-    if (m.exercises && m.exercises.length) this.exercises = m.exercises
-    if (typeof m.hr === 'number') this.hrText = m.hr > 0 ? '' + m.hr : '--'
-    if (m.zoneName) this.zoneName = m.zoneName
-    if (m.zoneColor) this.zoneColor = m.zoneColor
-    if (m.exerciseName) this.exerciseName = m.exerciseName
-    if (m.exerciseId) this.exerciseId = m.exerciseId
-    if (typeof m.setIndex === 'number') this.setIndex = m.setIndex
-    if (typeof m.totalSets === 'number') this.totalSets = m.totalSets
-    if (typeof m.paused === 'boolean') this.paused = m.paused
-    if (typeof m.elapsedMs === 'number') {
-      this.baseElapsed = m.elapsedMs
-      this.baseAt = Date.now()
-    }
-    if (typeof m.restLeftMs === 'number') {
-      this.restBase = m.restLeftMs
-      this.restAt = Date.now()
-    }
-    if (typeof m.ts === 'number') this.clockOffset = m.ts - Date.now()
-    if (typeof m.maxHr === 'number' && m.maxHr > 0) {
-      // 记录本次会话用于小结
-      this.maxHrSeen = m.maxHr
-    }
-    if (this.phase !== 'actions') this.phase = 'train'
-  },
-
-  applySummary(m) {
-    this.summary = {
-      duration: formatDuration(m.durationMs || 0),
-      avgHr: m.avgHr || 0,
-      maxHr: m.maxHr || 0,
-      sets: m.sets || 0
-    }
-    this.phase = 'summary'
-    this.paused = true
-    this.keepScreenOn(false)
-  },
-
-  // ---------- 计时 ----------
-  tick() {
-    const now = Date.now()
-    this.clock = beijingClock(now + this.clockOffset)
-
-    if (this.phase === 'train') {
-      let elapsed = this.baseElapsed
-      if (!this.paused) elapsed += now - this.baseAt
-      this.elapsedText = formatDuration(elapsed)
-
-      let rest = 0
-      if (this.restBase > 0) rest = this.restBase - (now - this.restAt)
-      if (rest < 0) rest = 0
-      this.restLeft = rest
-      this.restLeftText = formatRest(rest)
-    }
-
-    this.tickCount++
-    if (this.tickCount % 25 === 0) {
-      const self = this
-      this.bridge.ready(function (ok) {
-        self.connected = ok
-        if (ok) self.flushPending()
-      })
-    }
-  },
-
-  // ---------- 交互 ----------
-  start() {
-    if (!this.connected) {
-      this.toast('请先连接手机 App')
+    if (msg.t === 'state') {
+      if (typeof msg.hr === 'number' && msg.hr > 0) {
+        this.phoneHr = msg.hr
+        this.phoneHrAt = Date.now()
+      }
+      if (typeof msg.maxHr === 'number' && msg.maxHr > 0) this.maxHr = msg.maxHr
+      if (msg.exercises && msg.exercises.length) this.exercises = msg.exercises
       return
     }
+    if (msg.t === 'plans') {
+      const list = (msg.plans || []).map(normalizePlan).filter(function (p) { return p.exercises.length > 0 })
+      if (list.length) {
+        this.plans = list
+        this.savePlans()
+        this.applyPlans()
+      }
+      return
+    }
+    if (msg.t === 'plan_start') {
+      this.startPlan(msg.planId)
+      return
+    }
+    if (msg.t === 'ack' && msg.sid) {
+      this.queue = this.queue.filter(function (x) { return x.id !== msg.sid })
+      save(QUEUE_KEY, this.queue)
+      this.pendingCount = this.queue.length
+    }
+  },
+
+  // ---------------- 计时/心率 ----------------
+  tick() {
+    const now = Date.now()
+    this.clock = beijingClock(now)
+    this.tickCount++
+
+    if (this.s && this.s.state !== 'paused') {
+      if (this.tickCount % 5 === 0) {
+        const bpm = readHr()
+        if (bpm > 0) {
+          this.hrText = '' + bpm
+          const z = zoneOf(bpm, this.maxHr)
+          this.zoneName = z.name
+          this.zoneColor = z.color
+          this.hrSource = '手环'
+          addHrSample(this.s, bpm, now)
+        } else if (this.phoneHr > 0 && now - this.phoneHrAt < 5000) {
+          this.hrText = '' + this.phoneHr
+          const z2 = zoneOf(this.phoneHr, this.maxHr)
+          this.zoneName = z2.name
+          this.zoneColor = z2.color
+          this.hrSource = '手机'
+        } else {
+          this.hrText = '--'
+          this.zoneName = '待机'
+          this.zoneColor = '#475569'
+          this.hrSource = '--'
+        }
+      }
+    }
+
+    if (this.s) {
+      this.applySnapshot()
+      if (this.s.state === 'summary' && this.phase === 'train' && !this.finished) {
+        this.finishSession()
+      }
+      if (this.phase === 'train' && now - this.persistAt > 5000) {
+        this.persistAt = now
+        this.persistActive()
+      }
+    }
+  },
+
+  applySnapshot() {
+    if (!this.s) return
+    const snap = snapshot(this.s, Date.now())
+    this.state = snap.state
+    this.sessionText = snap.sessionText
+    this.exName = snap.exName
+    this.exProgress = snap.exProgress
+    this.setProgress = snap.setProgress
+    this.target = snap.target
+    this.restRemainText = snap.restRemainText
+    this.pausedText = snap.pausedText
+    this.stateLabel = this.stateText(snap.state)
+  },
+
+  stateText(state) {
+    if (state === 'set') return '本组进行中'
+    if (state === 'rest') return '组间休息'
+    if (state === 'paused') return '已暂停'
+    if (state === 'summary') return '计划完成'
+    return '准备开始'
+  },
+
+  // ---------------- 训练操作 ----------------
+  startPlanned() {
+    this.startPlan(this.activePlanId || (this.plans[0] && this.plans[0].id))
+  },
+
+  startPlan(id) {
+    if (this.s && this.s.state !== 'summary') return
+    let plan = null
+    for (let i = 0; i < this.plans.length; i++) {
+      if (this.plans[i].id === id) plan = this.plans[i]
+    }
+    if (!plan) plan = this.plans[0]
+    if (!plan) { this.toast('没有可用计划'); return }
+    this.activePlanId = plan.id
+    this.s = createSession({ plan: plan, exercises: this.exercises, now: Date.now(), maxHr: this.maxHr })
+    this.finished = false
     this.phase = 'train'
-    this.baseElapsed = 0
-    this.baseAt = Date.now()
-    this.restBase = 0
-    this.paused = false
-    this.setIndex = 0
-    this.totalSets = 0
-    this.lastSetText = ''
-    this.hrText = '--'
-    this.zoneName = '待机'
-    this.zoneColor = '#475569'
-    this.sendFrame('start', { exId: this.exerciseId })
+    this.applySnapshot()
+    this.persistActive()
     this.keepScreenOn(true)
     this.vibrate()
   },
 
-  record() {
-    if (this.phase !== 'train') return
-    if (this.paused) {
-      this.toast('已暂停，先继续训练')
-      return
-    }
-    this.sendFrame('record', { exId: this.exerciseId })
-    this.lastSetText = '已记录：' + this.exerciseName
-    this.vibrate()
-  },
-
-  undo() {
-    if (this.phase !== 'train') return
-    this.sendFrame('undo', {})
-    this.lastSetText = '已撤销上一组'
-    this.vibrate()
-  },
-
-  openActions() {
-    if (this.phase !== 'train') return
-    this.phase = 'actions'
-  },
-
-  closeActions() {
+  startFree() {
+    if (this.s && this.s.state !== 'summary') return
+    this.s = createSession({ plan: null, exercises: this.exercises, now: Date.now(), maxHr: this.maxHr })
+    this.finished = false
     this.phase = 'train'
+    this.applySnapshot()
+    this.persistActive()
+    this.keepScreenOn(true)
+    this.vibrate()
   },
 
-  pickAction(id) {
-    for (let i = 0; i < this.exercises.length; i++) {
-      if (this.exercises[i].id === id) {
-        this.exerciseId = id
-        this.exerciseName = this.exercises[i].name
-        break
-      }
+  mainAction() {
+    if (!this.s) return
+    const now = Date.now()
+    if (this.s.state === 'ready') {
+      beginSet(this.s, now)
+      this.vibrate()
+    } else if (this.s.state === 'set') {
+      endSet(this.s, now)
+      this.vibrate()
+    } else if (this.s.state === 'rest') {
+      endRest(this.s, now, false)
+      this.vibrate()
+    } else if (this.s.state === 'paused') {
+      resumeSession(this.s, now)
     }
-    this.sendFrame('pick', { exId: id })
-    this.phase = 'train'
-    this.vibrate()
+    this.applySnapshot()
+    this.persistActive()
+  },
+
+  skip() {
+    if (!this.s) return
+    skipSet(this.s, Date.now())
+    this.applySnapshot()
+    this.persistActive()
   },
 
   togglePause() {
-    this.paused = !this.paused
-    this.sendFrame(this.paused ? 'pause' : 'resume', {})
-    if (this.paused) {
-      this.restBase = 0
-      this.restLeft = 0
-    }
-    this.vibrate()
+    if (!this.s) return
+    const now = Date.now()
+    if (this.s.state === 'paused') resumeSession(this.s, now)
+    else pauseSession(this.s, now)
+    this.applySnapshot()
+    this.persistActive()
   },
 
-  end() {
-    this.sendFrame('end', {})
-    this.vibrate()
-    this.keepScreenOn(false)
-    // 手机随后回 summary；先给出占位，避免界面空白
-    if (this.phase !== 'summary') {
-      this.summary = {
-        duration: this.elapsedText,
-        avgHr: 0,
-        maxHr: this.maxHrSeen || 0,
-        sets: this.totalSets
-      }
-      this.phase = 'summary'
+  openActions() {
+    if (!this.s) return
+    this.exPage = 0
+    this.buildExPage()
+    this.phase = 'actions'
+  },
+
+  buildExPage() {
+    const size = 5
+    const list = []
+    const start = this.exPage * size
+    const end = Math.min(start + size, this.exercises.length)
+    for (let i = start; i < end; i++) list.push(this.exercises[i])
+    this.exPageItems = list
+    this.exHasPrev = this.exPage > 0
+    this.exHasNext = end < this.exercises.length
+  },
+
+  prevEx() {
+    if (this.exPage > 0) {
+      this.exPage--
+      this.buildExPage()
     }
+  },
+
+  nextEx() {
+    if ((this.exPage + 1) * 5 < this.exercises.length) {
+      this.exPage++
+      this.buildExPage()
+    }
+  },
+
+  backTrain() {
+    this.phase = 'train'
+  },
+
+  pickExercise(id, name) {
+    if (!this.s) return
+    const now = Date.now()
+    if (this.s.state === 'set') endSet(this.s, now)
+    switchExercise(this.s, id, name, now)
+    this.phase = 'train'
+    this.applySnapshot()
+    this.persistActive()
+  },
+
+  endTrain() {
+    if (!this.s) return
+    this.finishSession()
+  },
+
+  finishSession() {
+    if (!this.s) return
+    const sum = endSession(this.s, Date.now())
+    this.queueSession(this.s)
+    this.finished = true
+    this.keepScreenOn(false)
+    this.summary = {
+      wallText: formatDuration(sum.wallMs),
+      activeText: formatDuration(sum.activeMs),
+      restText: formatDuration(sum.restMs),
+      sets: sum.sets,
+      planSets: sum.planSets,
+      avgHr: sum.avgHr,
+      maxHr: sum.maxHr,
+      pending: this.pendingCount
+    }
+    this.phase = 'summary'
+    save(ACTIVE_KEY, null)
+    this.s = null
+    if (this.connected) this.sendPending()
   },
 
   goHome() {
     this.phase = 'home'
-    this.hrText = '--'
-    this.zoneName = '待机'
-    this.zoneColor = '#475569'
-    this.lastSetText = ''
-    this.restLeft = 0
+    this.applyPlans()
     this.keepScreenOn(false)
+    this.vibrateShort()
   },
 
-  // ---------- 设备能力 ----------
+  openPlans() {
+    this.applyPlans()
+    this.phase = 'plans'
+  },
+
+  startPlannedFromPlans(id) {
+    this.startPlan(id)
+  },
+
+  // ---------------- 设备能力 ----------------
   keepScreenOn(on) {
-    try {
-      brightness.setKeepScreenOn({ keepScreenOn: on })
-    } catch (e) {
-      console.log('[律动] setKeepScreenOn 不可用: ' + e)
-    }
+    try { brightness.setKeepScreenOn({ keepScreenOn: on }) } catch (e) {}
   },
 
   vibrate() {
-    try {
-      vibrator.vibrate({ fail: function () {} })
-    } catch (e) {
-      // ignore
-    }
+    try { vibrator.vibrate({ fail: function () {} }) } catch (e) {}
+  },
+
+  vibrateShort() {
+    try { vibrator.vibrate({ mode: 'short', fail: function () {} }) } catch (e) {}
   },
 
   toast(msg) {
-    try {
-      prompt.showToast({ message: msg, duration: 2000 })
-    } catch (e) {
-      console.log('[律动] ' + msg)
-    }
+    try { prompt.showToast({ message: msg, duration: 2000 }) } catch (e) {}
   }
 }
 </script>
@@ -467,12 +578,12 @@ export default {
 .page {
   width: 192px;
   height: 490px;
-  padding: 6px 6px;
+  padding: 30px 8px 8px 8px;
   flex-direction: column;
   background-color: #0b0f14;
 }
 
-.topbar {
+.top {
   height: 16px;
   flex-direction: row;
   justify-content: space-between;
@@ -491,13 +602,13 @@ export default {
   margin-right: 4px;
 }
 
-.conn-text {
-  font-size: 9px;
+.toptext {
+  font-size: 10px;
   color: #94a3b8;
 }
 
 .clock {
-  font-size: 10px;
+  font-size: 11px;
   color: #e2e8f0;
   font-weight: bold;
 }
@@ -506,72 +617,187 @@ export default {
   flex: 1;
   flex-direction: column;
   align-items: center;
-  padding-top: 26px;
+  padding-top: 14px;
 }
 
 .brand {
-  font-size: 34px;
+  font-size: 26px;
   color: #f8fafc;
   font-weight: bold;
 }
 
-.brand-sub {
-  font-size: 9px;
+.sub {
+  font-size: 10px;
   color: #64748b;
   margin-top: 2px;
   margin-bottom: 14px;
 }
 
-.tips {
-  flex-direction: column;
-  align-items: flex-start;
-  width: 170px;
-  margin-bottom: 12px;
+.card {
+  width: 176px;
+  padding: 10px;
+  border-radius: 10px;
+  background-color: #111827;
+  margin-bottom: 8px;
 }
 
-.tip {
-  font-size: 9px;
+.card-k {
+  font-size: 10px;
+  color: #64748b;
+}
+
+.card-v {
+  font-size: 17px;
+  color: #f1f5f9;
+  font-weight: bold;
+  margin-top: 2px;
+}
+
+.card-s {
+  font-size: 10px;
   color: #94a3b8;
-  margin-bottom: 5px;
+  margin-top: 2px;
+}
+
+.pending {
+  font-size: 10px;
+  color: #f59e0b;
+  margin-bottom: 6px;
+}
+
+.spacer {
+  flex: 1;
 }
 
 .btn-primary {
-  width: 160px;
-  height: 42px;
-  border-radius: 21px;
+  width: 176px;
+  height: 48px;
+  border-radius: 24px;
   background-color: #22c55e;
   color: #06121f;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: bold;
+  text-align: center;
+  margin-top: 6px;
+}
+
+.btn-secondary {
+  width: 176px;
+  height: 42px;
+  border-radius: 21px;
+  background-color: #1e293b;
+  color: #e2e8f0;
+  font-size: 14px;
+  text-align: center;
+  margin-top: 6px;
+}
+
+.btn-mini {
+  flex: 1;
+  height: 38px;
+  margin-left: 2px;
+  margin-right: 2px;
+  border-radius: 19px;
+  background-color: #1e293b;
+  color: #cbd5e1;
+  font-size: 12px;
   text-align: center;
 }
 
-.home-note {
-  font-size: 8px;
-  color: #475569;
+.btn-end {
+  width: 176px;
+  height: 30px;
+  margin-top: 6px;
+  border-radius: 15px;
+  background-color: #111827;
+  color: #f87171;
+  font-size: 11px;
+  text-align: center;
+}
+
+.title {
+  font-size: 18px;
+  color: #f8fafc;
+  font-weight: bold;
+  margin-bottom: 8px;
+}
+
+.plan-list {
+  flex-direction: column;
+  width: 176px;
+}
+
+.plan-item {
+  height: 44px;
+  flex-direction: column;
+  justify-content: center;
+  padding-left: 10px;
+  margin-bottom: 5px;
+  border-radius: 10px;
+  background-color: #111827;
+}
+
+.plan-name {
+  font-size: 14px;
+  color: #f1f5f9;
+}
+
+.plan-meta {
+  font-size: 9px;
+  color: #64748b;
+  margin-top: 1px;
+}
+
+.empty {
+  font-size: 11px;
+  color: #64748b;
   margin-top: 10px;
+}
+
+.plans, .actions {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
 }
 
 .train {
   flex: 1;
   flex-direction: column;
   align-items: center;
+  padding-top: 2px;
 }
 
-.hr-box {
+.session {
+  font-size: 28px;
+  color: #f8fafc;
+  font-weight: bold;
+  line-height: 30px;
+  margin-top: 2px;
+}
+
+.session-label {
+  font-size: 9px;
+  color: #64748b;
+  margin-bottom: 6px;
+}
+
+.hr-line {
   flex-direction: row;
   align-items: flex-end;
-  margin-top: 8px;
 }
 
 .hr {
-  font-size: 68px;
-  color: #f8fafc;
+  font-size: 62px;
+  line-height: 64px;
+  color: #22c55e;
   font-weight: bold;
-  line-height: 70px;
 }
 
-.hr-unit {
+.hr-empty {
+  color: #334155;
+}
+
+.unit {
   font-size: 10px;
   color: #64748b;
   margin-left: 3px;
@@ -579,208 +805,78 @@ export default {
 }
 
 .zone {
-  flex-direction: row;
-  align-items: center;
-  height: 14px;
-  margin-top: 2px;
-}
-
-.zone-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 3px;
-  margin-right: 4px;
-}
-
-.zone-name {
-  font-size: 10px;
-  color: #94a3b8;
-}
-
-.pause-tag {
-  font-size: 9px;
-  color: #f59e0b;
+  font-size: 11px;
   margin-left: 6px;
+  margin-bottom: 12px;
 }
 
-.exercise {
-  font-size: 20px;
+.ex {
+  font-size: 17px;
   color: #f1f5f9;
   font-weight: bold;
-  margin-top: 10px;
+  margin-top: 4px;
 }
 
-.set-info {
-  font-size: 10px;
-  color: #64748b;
+.progress {
+  font-size: 11px;
+  color: #94a3b8;
   margin-top: 2px;
-  margin-bottom: 6px;
 }
 
-.elapsed-row {
-  flex-direction: row;
-  align-items: flex-end;
-}
-
-.elapsed-label {
-  font-size: 9px;
-  color: #64748b;
-  margin-right: 5px;
-  margin-bottom: 3px;
-}
-
-.elapsed {
-  font-size: 20px;
-  color: #e2e8f0;
-  font-weight: bold;
-}
-
-.rest-text {
+.target {
   font-size: 11px;
   color: #38bdf8;
-  margin-top: 4px;
+  margin-top: 2px;
 }
 
-.last-text {
-  font-size: 9px;
-  color: #64748b;
-  margin-top: 4px;
-}
-
-.spacer {
-  flex: 1;
-}
-
-.btn-record {
-  width: 178px;
-  height: 46px;
-  border-radius: 23px;
-  background-color: #22c55e;
-  color: #06121f;
+.timer {
   font-size: 16px;
-  font-weight: bold;
-  text-align: center;
-}
-
-.mini-row {
-  flex-direction: row;
-  width: 178px;
-  margin-top: 6px;
-}
-
-.btn-mini {
-  flex: 1;
-  height: 30px;
-  margin-left: 1px;
-  margin-right: 1px;
-  border-radius: 15px;
-  background-color: #1e293b;
-  color: #cbd5e1;
-  font-size: 10px;
-  text-align: center;
-}
-
-.btn-end {
-  width: 178px;
-  height: 26px;
-  margin-top: 5px;
-  border-radius: 13px;
-  background-color: #1e293b;
-  color: #94a3b8;
-  font-size: 10px;
-  text-align: center;
-}
-
-.actions {
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-}
-
-.sheet-title {
-  font-size: 14px;
-  color: #f1f5f9;
-  font-weight: bold;
-  margin-top: 6px;
-  margin-bottom: 6px;
-}
-
-.sheet-list {
-  flex-direction: column;
-  width: 178px;
-}
-
-.sheet-item {
-  height: 22px;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: center;
-  padding-left: 10px;
-  padding-right: 10px;
-  margin-bottom: 3px;
-  border-radius: 11px;
-  background-color: #111827;
-}
-
-.sheet-item-text {
-  font-size: 11px;
   color: #e2e8f0;
-}
-
-.sheet-item-mark {
-  font-size: 11px;
-  color: #22c55e;
-}
-
-.btn-cancel {
-  width: 178px;
-  height: 28px;
   margin-top: 6px;
-  border-radius: 14px;
-  background-color: #1e293b;
-  color: #94a3b8;
-  font-size: 11px;
-  text-align: center;
+}
+
+.rest {
+  font-size: 20px;
+  color: #38bdf8;
+  font-weight: bold;
+  margin-top: 2px;
+}
+
+.paused {
+  font-size: 12px;
+  color: #f59e0b;
+  margin-top: 2px;
+}
+
+.row {
+  flex-direction: row;
+  width: 176px;
+  margin-top: 5px;
 }
 
 .summary {
   flex: 1;
   flex-direction: column;
-  align-items: center;
-  padding-top: 16px;
-}
-
-.sum-title {
-  font-size: 22px;
-  color: #f8fafc;
-  font-weight: bold;
-  margin-bottom: 12px;
+  padding-top: 10px;
 }
 
 .sum-row {
-  width: 160px;
-  height: 32px;
+  width: 176px;
+  height: 34px;
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
   border-bottom: 1px solid #1e293b;
 }
 
-.sum-k {
-  font-size: 10px;
+.k {
+  font-size: 11px;
   color: #64748b;
 }
 
-.sum-v {
+.v {
   font-size: 13px;
   color: #e2e8f0;
   font-weight: bold;
-}
-
-.sum-hint {
-  font-size: 8px;
-  color: #475569;
-  margin-top: 12px;
-  margin-bottom: 12px;
 }
 </style>

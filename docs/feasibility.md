@@ -34,3 +34,10 @@
 2. 心率广播与小米运动健康主连接**能否并发**（同一手机两条 BLE 链路）。若不能，需改为「训练时断开小米运动健康」或采用手环端未公开心率接口。
 3. 手环端息屏/后台对快应用的影响，以及 `setKeepScreenOn` 在 9 上的实际表现。
 4. 小米运动健康 Debug 模式安装 rpk 的可用版本范围。
+
+## 真机实测结论（2026-12-06，Band 9 标准版）
+
+- **`@system.health`：NULL**（模块不存在，`require` 返回 null，不抛异常）。
+- **`@service.health`：可用**。`require('@service.health')` 成功；无 `init()` 方法；直接 `get_hr()` 在 1Hz 下稳定返回心率（实测 60 次调用、0 错误、静息 70 BPM）。
+- `@system.sensor.subscribeHeartRate`：模块存在、可订阅，但本次未拿到有效数据；不作为主路径。
+- 结论：手环端用 `@service.health.get_hr()` 做本机心率，**不需要「心率广播」**，也不需要 `init`/`subscribe`/`nativeInst`。仍需 try/catch 与 0 值回退。
