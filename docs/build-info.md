@@ -2,7 +2,7 @@
 
 ## 版本
 
-- 版本号：`1.6.0`（手机端）
+- 版本号：`1.7.0`（手机端）
 - 基线 tag：`v1.0.0-baseline`
 - 仓库：https://github.com/CarryPOi/lvdong
 - 基线 commit：见 `git log --oneline -1`
