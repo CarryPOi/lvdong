@@ -23,6 +23,7 @@ import com.lvdong.fit.data.Engine
 import com.lvdong.fit.service.TrainingService
 import com.lvdong.fit.ui.LvdongRoot
 import com.lvdong.fit.ui.LvdongTheme
+import com.lvdong.fit.update.UpdateManager
 
 class MainActivity : ComponentActivity() {
 
@@ -67,6 +68,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         Engine.get().refreshWearable()
         startBridgeService()
+        UpdateManager.get().checkIfDue(Engine.get().state.value.sessionActive)
     }
 
     /**

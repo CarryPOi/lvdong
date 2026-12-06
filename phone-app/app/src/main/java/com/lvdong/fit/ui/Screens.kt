@@ -25,8 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +55,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings as AndroidSettings
+import com.lvdong.fit.BuildConfig
 import com.lvdong.fit.ble.BleState
 import com.lvdong.fit.core.Exercise
 import com.lvdong.fit.core.Plan
@@ -66,6 +71,9 @@ import com.lvdong.fit.data.Engine
 import com.lvdong.fit.data.LivePhase
 import com.lvdong.fit.data.LiveUi
 import com.lvdong.fit.data.UiState
+import com.lvdong.fit.update.UpdateManager
+import com.lvdong.fit.update.UpdateManifest
+import com.lvdong.fit.update.UpdateState
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -97,6 +105,13 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
     var detail by remember { mutableStateOf<Session?>(null) }
     var editor by remember { mutableStateOf<Plan?>(null) }
     var picker by remember { mutableStateOf(false) }
+    val updateManager = remember { UpdateManager.get() }
+    val updateState by updateManager.state.collectAsStateWithLifecycle()
+    var dismissedAvailable by remember { mutableStateOf(0) }
+    var dismissedReady by remember { mutableStateOf(false) }
+    LaunchedEffect(updateState) {
+        if (updateState is UpdateState.Available) dismissedReady = false
+    }
 
     val trainingFocus = s.sessionActive && s.liveInfo != null
     val showBottom = detail == null && editor == null && !trainingFocus
@@ -163,6 +178,7 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
                 else -> SettingsScreen(
                     s = s,
                     engine = engine,
+                    updateState = updateState,
                     onExportAll = { onExportCsv("律动-全部训练.csv", engine.allSessionsCsv()) }
                 )
             }
@@ -186,6 +202,60 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
                 picker = false
             }
         )
+    }
+
+    val updateContext = LocalContext.current
+    if (!s.sessionActive) {
+        when (val u = updateState) {
+            is UpdateState.Available -> {
+                if (u.manifest.versionCode != dismissedAvailable) {
+                    UpdateAvailableDialog(
+                        manifest = u.manifest,
+                        currentVersion = BuildConfig.VERSION_NAME,
+                        onDismiss = { dismissedAvailable = u.manifest.versionCode },
+                        onDownload = {
+                            dismissedAvailable = u.manifest.versionCode
+                            updateManager.download()
+                        }
+                    )
+                }
+            }
+
+            is UpdateState.Ready -> {
+                if (!dismissedReady) {
+                    UpdateInstallDialog(
+                        manifest = u.manifest,
+                        needPermission = false,
+                        onInstall = { updateManager.install(updateContext) },
+                        onOpenSettings = {},
+                        onDismiss = { dismissedReady = true }
+                    )
+                }
+            }
+
+            is UpdateState.NeedInstallPermission -> {
+                if (!dismissedReady) {
+                    UpdateInstallDialog(
+                        manifest = u.manifest,
+                        needPermission = true,
+                        onInstall = { updateManager.install(updateContext) },
+                        onOpenSettings = {
+                            runCatching {
+                                updateContext.startActivity(
+                                    Intent(
+                                        AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:${updateContext.packageName}")
+                                    )
+                                )
+                            }
+                        },
+                        onDismiss = { dismissedReady = true }
+                    )
+                }
+            }
+
+            else -> Unit
+        }
     }
 }
 
@@ -1593,8 +1663,17 @@ private fun ZoneDistribution(session: Session) {
 // ------------------------------------------------------------------ settings
 
 @Composable
-private fun SettingsScreen(s: UiState, engine: Engine, onExportAll: () -> Unit) {
+private fun SettingsScreen(
+    s: UiState,
+    engine: Engine,
+    updateState: UpdateState,
+    onExportAll: () -> Unit
+) {
     var confirmClear by remember { mutableStateOf(false) }
+    var showUpdateSource by remember { mutableStateOf(false) }
+    var sourceDraft by remember { mutableStateOf("") }
+    val updateManager = remember { UpdateManager.get() }
+    val context = LocalContext.current
     val scroll = rememberScrollState()
     Column(
         Modifier
@@ -1699,10 +1778,149 @@ private fun SettingsScreen(s: UiState, engine: Engine, onExportAll: () -> Unit) 
         Spacer(Modifier.height(9.dp))
         CardBox(padding = 12) {
             Column {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("软件更新", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("v${BuildConfig.VERSION_NAME}", color = GrayMuted, fontSize = 9.sp)
+                }
+                Spacer(Modifier.height(6.dp))
+                when (updateState) {
+                    is UpdateState.Idle -> {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("检查是否有新版本", color = GrayText, fontSize = 10.sp)
+                            TextLink("检查更新", Blue) { updateManager.check(force = true) }
+                        }
+                    }
+
+                    is UpdateState.Checking -> Text("正在检查更新…", color = GrayText, fontSize = 10.sp)
+
+                    is UpdateState.UpToDate -> Text("已是最新版本", color = GrayText, fontSize = 10.sp)
+
+                    is UpdateState.Available -> {
+                        val m = updateState.manifest
+                        Text(
+                            if (m.isImportantFor(BuildConfig.VERSION_CODE)) "重要更新 v${m.versionName}" else "发现新版本 v${m.versionName}",
+                            color = Ink,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "${UpdateManifest.formatSize(m.sizeBytes)} · ${m.changelogLines().firstOrNull() ?: "稳定性改进"}",
+                            color = GrayMuted,
+                            fontSize = 9.sp,
+                            modifier = Modifier.padding(top = 3.dp)
+                        )
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextLink("稍后", GrayText) { updateManager.reset() }
+                            TextLink("下载并安装", Blue) { updateManager.download() }
+                        }
+                    }
+
+                    is UpdateState.Downloading -> {
+                        val total = updateState.totalBytes.coerceAtLeast(1L)
+                        val fraction = (updateState.downloadedBytes.toFloat() / total).coerceIn(0f, 1f)
+                        Text(
+                            "下载中 ${(fraction * 100).toInt()}% · ${UpdateManifest.formatSize(updateState.downloadedBytes)} / ${UpdateManifest.formatSize(updateState.totalBytes)}",
+                            color = GrayText,
+                            fontSize = 9.sp
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.fillMaxWidth().height(4.dp),
+                            color = Blue,
+                            trackColor = Line
+                        )
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
+                            TextLink("取消", GrayText) { updateManager.cancel() }
+                        }
+                    }
+
+                    is UpdateState.Verifying -> Text("下载完成，正在校验…", color = GrayText, fontSize = 10.sp)
+
+                    is UpdateState.Ready -> {
+                        Text("已下载 v${updateState.manifest.versionName}，可以安装", color = Ink, fontSize = 10.sp)
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextLink("取消", GrayText) { updateManager.reset() }
+                            if (s.sessionActive) {
+                                Text("训练中暂不安装", color = GrayMuted, fontSize = 9.sp)
+                            } else {
+                                TextLink("安装", Blue) { updateManager.install(context) }
+                            }
+                        }
+                    }
+
+                    is UpdateState.NeedInstallPermission -> {
+                        Text("需要允许「安装未知应用」才能升级", color = Ink, fontSize = 10.sp)
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextLink("去授权", Blue) {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                            Uri.parse("package:${context.packageName}")
+                                        )
+                                    )
+                                }
+                            }
+                            if (!s.sessionActive) {
+                                TextLink("安装", Blue) { updateManager.install(context) }
+                            }
+                        }
+                    }
+
+                    is UpdateState.Installing -> Text("正在调起系统安装器…", color = GrayText, fontSize = 10.sp)
+
+                    is UpdateState.Success -> Text("安装完成；如未自动重启，请重新打开律动。", color = GrayText, fontSize = 10.sp)
+
+                    is UpdateState.Failed -> {
+                        Text(updateState.message, color = Color(0xFFDC2626), fontSize = 9.sp)
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
+                            TextLink("重试", Blue) { updateManager.check(force = true) }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Divider()
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("自动检查更新", color = Ink, fontSize = 10.sp)
+                        Text("每天最多一次，训练中不检查", color = GrayMuted, fontSize = 8.sp)
+                    }
+                    Switch(checked = updateManager.autoCheckEnabled(), onCheckedChange = { updateManager.setAutoCheckEnabled(it) })
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("仅 Wi-Fi 下载", color = Ink, fontSize = 10.sp)
+                        Text("避免消耗移动流量", color = GrayMuted, fontSize = 8.sp)
+                    }
+                    Switch(checked = updateManager.wifiOnly(), onCheckedChange = { updateManager.setWifiOnly(it) })
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp).clickable {
+                        sourceDraft = if (updateManager.isUsingDefaultSource()) "" else updateManager.manifestUrl()
+                        showUpdateSource = true
+                    },
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("更新源", color = Ink, fontSize = 10.sp)
+                    Text(
+                        if (updateManager.isUsingDefaultSource()) "默认源" else "自定义",
+                        color = GrayMuted,
+                        fontSize = 9.sp
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(9.dp))
+        CardBox(padding = 12) {
+            Column {
                 Text("关于", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("版本", color = Ink, fontSize = 11.sp)
-                    Text("1.4.0", color = GrayMuted, fontSize = 10.sp)
+                    Text(BuildConfig.VERSION_NAME, color = GrayMuted, fontSize = 10.sp)
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("手环快应用", color = Ink, fontSize = 11.sp)
@@ -1712,6 +1930,51 @@ private fun SettingsScreen(s: UiState, engine: Engine, onExportAll: () -> Unit) 
         }
 
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (showUpdateSource) {
+        AlertDialog(
+            onDismissRequest = { showUpdateSource = false },
+            title = { Text("更新源", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text(
+                        "留空使用内置默认源（正式包为 GitHub Releases）；国内可填 OSS/Gitee 等 HTTPS 清单地址。",
+                        color = GrayText,
+                        fontSize = 10.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = sourceDraft,
+                        onValueChange = { sourceDraft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp),
+                        placeholder = { Text("https://…/update.json", fontSize = 11.sp) }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    updateManager.setManifestUrl(sourceDraft)
+                    showUpdateSource = false
+                    updateManager.check(force = true)
+                }) { Text("保存", color = Blue) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        updateManager.resetManifestUrl()
+                        sourceDraft = ""
+                        showUpdateSource = false
+                        updateManager.check(force = true)
+                    }) { Text("恢复默认", color = GrayText) }
+                    TextButton(onClick = { showUpdateSource = false }) { Text("取消", color = GrayText) }
+                }
+            },
+            containerColor = Paper
+        )
     }
 
     if (confirmClear) {
@@ -1739,6 +2002,98 @@ private fun bleText(state: BleState): String = when (state) {
     BleState.Connected -> "已连接"
     is BleState.Connecting -> "连接中…"
     is BleState.Failed -> "连接失败：${state.message}"
+}
+
+@Composable
+private fun UpdateAvailableDialog(
+    manifest: UpdateManifest,
+    currentVersion: String,
+    onDismiss: () -> Unit,
+    onDownload: () -> Unit
+) {
+    val important = manifest.isImportantFor(BuildConfig.VERSION_CODE)
+    AlertDialog(
+        onDismissRequest = { if (!important) onDismiss() },
+        title = {
+            Text(
+                if (important) "重要更新 v${manifest.versionName}" else "发现新版本 v${manifest.versionName}",
+                color = Ink,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column {
+                Text("$currentVersion → ${manifest.versionName}", color = GrayText, fontSize = 10.sp)
+                Text(UpdateManifest.formatSize(manifest.sizeBytes), color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 3.dp))
+                Spacer(Modifier.height(8.dp))
+                manifest.changelogLines().take(6).forEach { line ->
+                    Text("· $line", color = Ink, fontSize = 11.sp, lineHeight = 16.sp)
+                }
+                if (manifest.changelogLines().isEmpty()) {
+                    Text("· 稳定性改进与细节优化", color = Ink, fontSize = 11.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("升级会保留训练计划与历史记录。", color = GrayMuted, fontSize = 9.sp)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDownload) { Text("下载并安装", color = Blue) }
+        },
+        dismissButton = if (important) {
+            null
+        } else {
+            { TextButton(onClick = onDismiss) { Text("稍后", color = GrayText) } }
+        },
+        containerColor = Paper
+    )
+}
+
+@Composable
+private fun UpdateInstallDialog(
+    manifest: UpdateManifest,
+    needPermission: Boolean,
+    onInstall: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                if (needPermission) "需要安装权限" else "安装 v${manifest.versionName}",
+                color = Ink,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Text(
+                if (needPermission) {
+                    "Android 需要你允许「律动」安装未知应用，授权后返回即可继续升级。"
+                } else {
+                    "已下载并通过签名校验，是否立即安装？升级会保留训练数据。"
+                },
+                color = GrayText,
+                fontSize = 11.sp,
+                lineHeight = 17.sp
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = if (needPermission) onOpenSettings else onInstall) {
+                Text(if (needPermission) "去授权" else "安装", color = Blue)
+            }
+        },
+        dismissButton = {
+            Row {
+                if (needPermission) {
+                    TextButton(onClick = onInstall) { Text("已授权，继续", color = Blue) }
+                }
+                TextButton(onClick = onDismiss) { Text("稍后", color = GrayText) }
+            }
+        },
+        containerColor = Paper
+    )
 }
 
 @Composable

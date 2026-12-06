@@ -128,6 +128,27 @@ class Settings(context: Context) {
         get() = sp.getString("active_plan", "default") ?: "default"
         set(value) = sp.edit().putString("active_plan", value).apply()
 
+    var autoCheckUpdate: Boolean
+        get() = sp.getBoolean("auto_check_update", true)
+        set(value) = sp.edit().putBoolean("auto_check_update", value).apply()
+
+    var wifiOnlyUpdate: Boolean
+        get() = sp.getBoolean("wifi_only_update", true)
+        set(value) = sp.edit().putBoolean("wifi_only_update", value).apply()
+
+    /** 空字符串表示使用 BuildConfig.UPDATE_MANIFEST_URL 默认源。 */
+    var updateManifestUrl: String
+        get() = sp.getString("update_manifest_url", "") ?: ""
+        set(value) = sp.edit().putString("update_manifest_url", value.trim()).apply()
+
+    var lastUpdateCheckMs: Long
+        get() = sp.getLong("last_update_check", 0L)
+        set(value) = sp.edit().putLong("last_update_check", value).apply()
+
+    var pendingUpdateVersionCode: Int
+        get() = sp.getInt("pending_update_version", 0)
+        set(value) = sp.edit().putInt("pending_update_version", value).apply()
+
     var exercises: List<Exercise>
         get() {
             val raw = sp.getString("exercises", null) ?: return Exercise.DEFAULT
