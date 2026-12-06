@@ -27,6 +27,12 @@
 > 发布流程见 [release.md](release.md)。
 
 
+## 本地构建注意
+
+- 工程目录含中文（`律动`）时，Gradle 8.9 的测试 worker 会把 classpath 写进 `@argfile`，Windows 编码不一致会导致 JVM 找不到测试类（`ClassNotFoundException`）。
+- 本地跑单测请用 ASCII 路径的目录联接：`cmd /c mklink /J C:\lvb "<工程目录>"`，然后在 `C:\lvb\phone-app` 下执行 `gradlew`。
+- CI 在 Ubuntu 上路径是 ASCII，不受影响。
+
 ## 公开仓库不包含
 
 - `watch-app/sign/`、`phone-app/keystore/`、`phone-app/keystore.properties`（签名材料）
