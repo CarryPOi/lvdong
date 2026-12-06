@@ -8,7 +8,7 @@ v1.5.0 起，手机端支持应用内检查更新、下载 APK、校验签名并
 ## 一、版本号规则
 
 - 每个对外版本 `versionCode` 必须 +1（`phone-app/app/build.gradle.kts`）。
-- `versionName` 只用于展示，建议与 tag 一致，例如 `1.7.0` / `v1.7.0`。
+- `versionName` 只用于展示，建议与 tag 一致，例如 `1.8.0` / `v1.8.0`。
 - 对外的 APK 必须用 `lvdong` keystore 的 **release** 签名（当前 debug/release 共用同一签名，但正式发布用 release）。
 - 换 keystore 后，旧版本无法在线升级，必须卸载重装；不要随意更换。
 
@@ -109,7 +109,7 @@ $env:GITHUB_TOKEN = "<你的 token>"
 ```powershell
 pwsh -File tools/publish-update.ps1 `
   -Apk C:\lvdong\phone-app\app\build\outputs\apk\release\app-release.apk `
-  -Tag v1.7.0 `
+  -Tag v1.8.0 `
   -Notes "新增应用内在线升级`n修复训练页细节"
 ```
 
@@ -133,9 +133,9 @@ pwsh -File tools/publish-update.ps1 `
   "schema": 1,
   "packageName": "com.lvdong.fit",
   "versionCode": 6,
-  "versionName": "1.7.0",
+  "versionName": "1.8.0",
   "minSupportedVersionCode": 5,
-  "apkUrl": "https://github.com/CarryPOi/lvdong/releases/download/v1.7.0/lvdong-1.7.0.apk",
+  "apkUrl": "https://github.com/CarryPOi/lvdong/releases/download/v1.8.0/lvdong-1.8.0.apk",
   "sha256": "<64位hex>",
   "sizeBytes": 9900000,
   "publishedAt": "2026-12-10T10:00:00+08:00",
@@ -178,7 +178,7 @@ GitHub 在国内可能不稳定。设置页「更新源」可填任意 HTTPS 清
 
 ## 八、本地联调
 
-1. 安装当前版本（例如 v1.7.0）。
+1. 安装当前版本（例如 v1.8.0）。
 2. 把新 APK 与 `update.json` 放到 `dist/`。
 3. 启动本地服务器：
 

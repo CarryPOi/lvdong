@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
 import com.lvdong.fit.MainActivity
@@ -27,7 +28,8 @@ import kotlinx.coroutines.launch
 class TrainingService : Service() {
 
     companion object {
-        private const val CHANNEL_ID = "lvdong_training"
+        private const val CHANNEL_ID = "lvdong_training_v2"
+        private const val OLD_CHANNEL_ID = "lvdong_training"
         private const val NOTIF_ID = 1001
 
         fun start(context: Context) {
@@ -91,6 +93,7 @@ class TrainingService : Service() {
 
     private fun createChannel() {
         val manager = getSystemService(NotificationManager::class.java)
+        manager.deleteNotificationChannel(OLD_CHANNEL_ID)
         val channel = NotificationChannel(
             CHANNEL_ID,
             getString(R.string.notif_channel),
@@ -125,6 +128,7 @@ class TrainingService : Service() {
             .setContentTitle("律动 · " + if (sessionActive) "训练中" else "手环守护")
             .setContentText(if (sessionActive) "$text · $title" else text)
             .setSmallIcon(R.drawable.ic_stat_lvdong)
+            .setLargeIcon(Icon.createWithResource(this, R.drawable.ic_notif_logo))
             .setColor(0xFF2563EB.toInt())
             .setOnlyAlertOnce(true)
             .setOngoing(true)

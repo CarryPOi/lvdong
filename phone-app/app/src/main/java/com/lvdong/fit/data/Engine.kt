@@ -1,6 +1,8 @@
 package com.lvdong.fit.data
 
 import android.app.Application
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -100,6 +102,9 @@ data class UiState(
     val plans: List<Plan> = emptyList(),
     val activePlanId: String = "",
     val schedules: List<ScheduleEntry> = emptyList(),
+    val restVibrate: Boolean = true,
+    val restSound: Boolean = true,
+    val restTone: String = "beep",
     val liveInfo: LiveUi? = null
 )
 
@@ -262,7 +267,10 @@ class Engine private constructor(private val app: Application) {
             exercises = settings.exercises,
             plans = planList,
             activePlanId = activePlanId,
-            schedules = scheduleList
+            schedules = scheduleList,
+            restVibrate = settings.restVibrate,
+            restSound = settings.restSound,
+            restTone = settings.restTone
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -275,6 +283,7 @@ class Engine private constructor(private val app: Application) {
     private var lastSampleAt = 0L
     private var lastHrSentAt = 0L
     private var tickCounter = 0
+    private var toneGenerator: ToneGenerator? = null
     private val seenCids = LinkedHashSet<String>()
 
     private val clockFormatter: DateTimeFormatter =
@@ -554,6 +563,8 @@ class Engine private constructor(private val app: Application) {
             l.restPlannedMs = restFor(l) * 1000L
             l.restAfterSetId = "set-${set.index}"
             l.phase = LivePhase.REST
+            l.setStartedAt = 0L
+            l.setPausedTotal = 0L
         }
         publishLive()
         sendState()
@@ -564,9 +575,10 @@ class Engine private constructor(private val app: Application) {
         if (plan != null) {
             val ex = plan.exercises.getOrNull(l.exIndex)
             val sec = ex?.restSeconds?.takeIf { it > 0 } ?: plan.defaultRestSeconds
-            return if (sec > 0) sec else settings.restSeconds
+            return if (sec > 0) sec else 90
         }
-        return settings.restSeconds
+        // 设置页不再提供全局休息；自由训练固定 90 秒。
+        return 90
     }
 
     fun endRest(skipped: Boolean = false) {
@@ -586,6 +598,8 @@ class Engine private constructor(private val app: Application) {
             )
             l.restStartedAt = 0L
             l.restPlannedMs = 0L
+            l.setStartedAt = 0L
+            l.setPausedTotal = 0L
             if (l.plan != null) {
                 l.advancePlan()
                 if (l.phase == LivePhase.SUMMARY) {
@@ -996,7 +1010,7 @@ class Engine private constructor(private val app: Application) {
                 }
                 if (restExpired) {
                     endRest(false)
-                    vibrateRestDone()
+                    notifyRestDone()
                 } else if (live != null) {
                     publishLive()
                     sendState()
@@ -1004,6 +1018,11 @@ class Engine private constructor(private val app: Application) {
                 _state.update { it.copy(clock = clockFormatter.format(Instant.now())) }
             }
         }
+    }
+
+    private fun notifyRestDone() {
+        if (settings.restVibrate) vibrateRestDone()
+        if (settings.restSound) playRestTone(settings.restTone)
     }
 
     /** 休息结束的短震动：两下短脉冲，不依赖界面在前台。 */
@@ -1022,6 +1041,33 @@ class Engine private constructor(private val app: Application) {
         } catch (_: Throwable) {
             // 没有震动权限/硬件时不影响训练
         }
+    }
+
+    private fun playRestTone(tone: String) {
+        try {
+            val generator = toneGenerator ?: ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80).also {
+                toneGenerator = it
+            }
+            val toneId = when (tone) {
+                "chime" -> ToneGenerator.TONE_PROP_ACK
+                "double" -> ToneGenerator.TONE_PROP_BEEP2
+                else -> ToneGenerator.TONE_PROP_BEEP
+            }
+            generator.startTone(toneId, 240)
+        } catch (_: Throwable) {
+            // 无音频设备/音量为 0 时静默忽略
+        }
+    }
+
+    fun setRestAlert(vibrate: Boolean, sound: Boolean, tone: String) {
+        settings.restVibrate = vibrate
+        settings.restSound = sound
+        settings.restTone = tone
+        _state.update { it.copy(restVibrate = vibrate, restSound = sound, restTone = tone) }
+    }
+
+    fun previewRestTone(tone: String) {
+        playRestTone(tone)
     }
 
     fun clearLastSummary() {
@@ -1071,5 +1117,7 @@ class Engine private constructor(private val app: Application) {
 
     fun shutdown() {
         scope.cancel()
+        toneGenerator?.release()
+        toneGenerator = null
     }
 }

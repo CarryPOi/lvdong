@@ -35,6 +35,10 @@ jobs:
         with:
           ref: ${{ (inputs.dry_run && 'main') || inputs.tag || github.ref }}
 
+      - name: Use official Gradle distribution
+        run: |
+          sed -i 's#https\\://mirrors.cloud.tencent.com/gradle/#https\\://services.gradle.org/distributions/#' phone-app/gradle/wrapper/gradle-wrapper.properties
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:

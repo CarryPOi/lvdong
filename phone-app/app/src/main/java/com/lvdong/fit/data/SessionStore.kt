@@ -152,6 +152,19 @@ class Settings(context: Context) {
         get() = sp.getInt("rest_seconds", 90)
         set(value) = sp.edit().putInt("rest_seconds", value.coerceIn(10, 600)).apply()
 
+    var restVibrate: Boolean
+        get() = sp.getBoolean("rest_vibrate", true)
+        set(value) = sp.edit().putBoolean("rest_vibrate", value).apply()
+
+    var restSound: Boolean
+        get() = sp.getBoolean("rest_sound", true)
+        set(value) = sp.edit().putBoolean("rest_sound", value).apply()
+
+    /** beep / chime / double */
+    var restTone: String
+        get() = sp.getString("rest_tone", "beep") ?: "beep"
+        set(value) = sp.edit().putString("rest_tone", value).apply()
+
     var lastDeviceAddress: String?
         get() = sp.getString("last_device", null)
         set(value) = sp.edit().putString("last_device", value).apply()

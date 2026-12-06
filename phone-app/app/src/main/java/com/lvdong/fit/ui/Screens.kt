@@ -18,11 +18,14 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,6 +48,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -52,12 +58,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -103,7 +112,9 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 private val Ink = Color(0xFF0A0A0A)
@@ -189,6 +200,7 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
             .fillMaxSize()
             .background(Soft)
             .statusBarsPadding()
+            .imePadding()
     ) {
         Box(Modifier.weight(1f)) {
             AnimatedContent(
@@ -2085,6 +2097,7 @@ private fun ExerciseEditorCard(exercise: PlanExercise, onChange: (PlanExercise) 
                 Text("删除", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.clickable { onRemove() })
             }
             exercise.sets.forEachIndexed { setIndex, set ->
+                key(exercise.exerciseId, setIndex, set) {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2120,6 +2133,7 @@ private fun ExerciseEditorCard(exercise: PlanExercise, onChange: (PlanExercise) 
                             .padding(horizontal = 2.dp)
                     )
                 }
+                }
             }
             Spacer(Modifier.height(7.dp))
             Text(
@@ -2133,9 +2147,52 @@ private fun ExerciseEditorCard(exercise: PlanExercise, onChange: (PlanExercise) 
                 }
             )
             Spacer(Modifier.height(4.dp))
-            Text("动作休息 ${if (exercise.restSeconds > 0) "${exercise.restSeconds}s" else "继承默认"}", color = GrayMuted, fontSize = 8.sp)
+            var restMenu by remember { mutableStateOf(false) }
+            Box {
+                Text(
+                    "动作休息 ${if (exercise.restSeconds > 0) "${exercise.restSeconds}s" else "继承默认"}",
+                    color = Blue,
+                    fontSize = 8.sp,
+                    modifier = Modifier
+                        .clickable { restMenu = true }
+                        .padding(vertical = 3.dp, horizontal = 2.dp)
+                )
+                DropdownMenu(expanded = restMenu, onDismissRequest = { restMenu = false }) {
+                    listOf(0 to "继承默认", 30 to "30s", 60 to "60s", 90 to "90s", 120 to "120s", 180 to "180s").forEach { (seconds, label) ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (exercise.restSeconds == seconds) "✓  $label" else label,
+                                    color = if (exercise.restSeconds == seconds) Blue else Ink,
+                                    fontSize = 12.sp
+                                )
+                            },
+                            onClick = {
+                                onChange(exercise.copy(restSeconds = seconds))
+                                restMenu = false
+                            }
+                        )
+                    }
+                }
+            }
         }
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun rememberFieldBringIntoView(): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(focused) {
+        if (focused) {
+            delay(180)
+            requester.bringIntoView()
+        }
+    }
+    return Modifier
+        .onFocusChanged { focused = it.isFocused }
+        .bringIntoViewRequester(requester)
 }
 
 @Composable
@@ -2143,7 +2200,7 @@ private fun NumberField(value: Int, onValue: (Int) -> Unit, modifier: Modifier =
     OutlinedTextField(
         value = if (value == 0) "" else value.toString(),
         onValueChange = { text -> onValue(text.filter { it.isDigit() }.toIntOrNull() ?: 0) },
-        modifier = modifier.height(52.dp),
+        modifier = modifier.height(52.dp).then(rememberFieldBringIntoView()),
         singleLine = true,
         shape = RoundedCornerShape(9.dp),
         textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, textAlign = TextAlign.Center),
@@ -2151,15 +2208,54 @@ private fun NumberField(value: Int, onValue: (Int) -> Unit, modifier: Modifier =
     )
 }
 
+private fun decimalText(value: Double): String = when {
+    value <= 0.0 -> ""
+    value % 1.0 == 0.0 -> value.toInt().toString()
+    else -> String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+}
+
+private fun sanitizeDecimal(raw: String): String {
+    val normalized = raw.replace(',', '.')
+    val sb = StringBuilder()
+    var dot = false
+    var decimals = 0
+    normalized.forEach { c ->
+        when {
+            c.isDigit() && !dot -> sb.append(c)
+            c.isDigit() && decimals < 2 -> {
+                sb.append(c)
+                decimals++
+            }
+            c == '.' && !dot -> {
+                sb.append('.')
+                dot = true
+            }
+        }
+    }
+    return sb.toString()
+}
+
 @Composable
 private fun DecimalField(value: Double, onValue: (Double) -> Unit, modifier: Modifier = Modifier) {
+    var text by remember { mutableStateOf(decimalText(value)) }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(value, focused) {
+        if (!focused) {
+            val formatted = decimalText(value)
+            if (text != formatted) text = formatted
+        }
+    }
     OutlinedTextField(
-        value = if (value <= 0.0) "" else if (value % 1.0 == 0.0) value.toInt().toString() else value.toString(),
-        onValueChange = { text ->
-            val clean = text.filter { it.isDigit() || it == '.' }
+        value = text,
+        onValueChange = { raw ->
+            val clean = sanitizeDecimal(raw)
+            text = clean
             onValue(clean.toDoubleOrNull() ?: 0.0)
         },
-        modifier = modifier.height(52.dp),
+        modifier = modifier
+            .height(52.dp)
+            .then(rememberFieldBringIntoView())
+            .onFocusChanged { focused = it.isFocused },
         singleLine = true,
         shape = RoundedCornerShape(9.dp),
         textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, textAlign = TextAlign.Center),
@@ -2679,9 +2775,40 @@ private fun SettingsScreen(
         Spacer(Modifier.height(9.dp))
         CardBox(padding = 12) {
             Column {
-                Text("默认组间休息", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                Segmented(listOf(60, 90, 120, 180), s.restSeconds, { "${it}s" }) { engine.setRestSeconds(it) }
+                Text("休息提醒", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("震动", color = Ink, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = s.restVibrate, onCheckedChange = {
+                        engine.setRestAlert(it, s.restSound, s.restTone)
+                    })
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("提示音", color = Ink, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = s.restSound, onCheckedChange = {
+                        engine.setRestAlert(s.restVibrate, it, s.restTone)
+                    })
+                }
+                Spacer(Modifier.height(7.dp))
+                Segmented(
+                    options = listOf("beep", "chime", "double"),
+                    selected = s.restTone,
+                    label = {
+                        when (it) {
+                            "chime" -> "清脆"
+                            "double" -> "双音"
+                            else -> "短音"
+                        }
+                    }
+                ) { tone ->
+                    engine.setRestAlert(s.restVibrate, s.restSound, tone)
+                    if (s.restSound) engine.previewRestTone(tone)
+                }
             }
         }
 
@@ -2875,10 +3002,6 @@ private fun SettingsScreen(
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("版本", color = Ink, fontSize = 11.sp)
                     Text(BuildConfig.VERSION_NAME, color = GrayMuted, fontSize = 10.sp)
-                }
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("手环快应用", color = Ink, fontSize = 11.sp)
-                    Text("可选 · 手机端为主", color = GrayMuted, fontSize = 9.sp)
                 }
             }
         }
