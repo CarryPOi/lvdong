@@ -79,7 +79,23 @@ jobs:
         working-directory: phone-app
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest --stacktrace
+          ./gradlew :app:testDebugUnitTest --stacktrace || {
+            echo "===== TEST FAILURES ====="
+            find app/build/test-results/testDebugUnitTest -name '*.xml' -type f -exec sh -c 'grep -q "<failure\|<error" "$1" && cat "$1"' _ {} \;
+            echo "===== ENV ====="
+            free -m
+            exit 1
+          }
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            phone-app/app/build/test-results
+            phone-app/app/build/reports/tests
+          if-no-files-found: ignore
 
       - name: Lint
         working-directory: phone-app
