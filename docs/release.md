@@ -37,11 +37,14 @@ $env:GITHUB_TOKEN = "<你的 token>"
 然后：
 
 ```powershell
-powershell -File tools/publish-update.ps1 `
-  -Apk phone-app/app/build/outputs/apk/release/app-release.apk `
+pwsh -File tools/publish-update.ps1 `
+  -Apk C:\lvdong\phone-app\app\build\outputs\apk\release\app-release.apk `
   -Tag v1.5.0 `
   -Notes "新增应用内在线升级`n修复训练页细节"
 ```
+
+> 如果仓库路径含中文，`aapt` 可能报 `Illegal byte sequence`。请用 ASCII 软链接路径
+> （例如 `C:\lvdong`）传入 `-Apk`，脚本内部会用 `Resolve-Path` 的 ASCII 路径调用 `aapt`。
 
 脚本会：
 

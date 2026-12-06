@@ -82,6 +82,9 @@ v1.5.0 起：
 
 发布新版本见 [docs/release.md](docs/release.md)。
 
+> 首次上线前需要在 GitHub 创建一个 Release，并上传 `dist/lvdong-1.5.0.apk`（资产名必须一致）和
+> `dist/update.json`；否则默认更新源会 404。可以用 `tools/publish-update.ps1` 自动完成。
+
 ## 数据口径
 
 - `总时长` = 结束 − 开始 − 暂停总时长（含休息）。
