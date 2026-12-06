@@ -1,9 +1,26 @@
 package com.lvdong.fit.ui
 
+import android.app.Activity
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +62,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -52,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -115,9 +134,33 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
 
     val trainingFocus = s.sessionActive && s.liveInfo != null
     val showBottom = detail == null && editor == null && !trainingFocus
+    var confirmExit by remember { mutableStateOf(false) }
+    var confirmEndTraining by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     LaunchedEffect(trainingFocus) {
         if (trainingFocus) tab = MainTab.TRAIN
+    }
+
+    BackHandler(enabled = true) {
+        when {
+            editor != null -> editor = null
+            detail != null -> detail = null
+            picker -> picker = false
+            trainingFocus -> confirmEndTraining = true
+            tab != MainTab.TRAIN -> tab = MainTab.TRAIN
+            else -> confirmExit = true
+        }
+    }
+
+    val route = when {
+        editor != null -> "editor"
+        detail != null -> "detail"
+        trainingFocus -> "training"
+        tab == MainTab.TRAIN -> "home"
+        tab == MainTab.PLANS -> "plans"
+        tab == MainTab.HISTORY -> "history"
+        else -> "settings"
     }
 
     Column(
@@ -127,60 +170,91 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
             .statusBarsPadding()
     ) {
         Box(Modifier.weight(1f)) {
-            when {
-                editor != null -> PlanEditorScreen(
-                    plan = editor!!,
-                    onBack = { editor = null },
-                    onSave = {
-                        engine.savePlan(it)
-                        engine.setActivePlan(it.id)
-                        editor = null
+            AnimatedContent(
+                targetState = route,
+                transitionSpec = {
+                    (fadeIn(tween(240)) + slideInVertically(
+                        initialOffsetY = { it / 14 },
+                        animationSpec = tween(240)
+                    )).togetherWith(
+                        fadeOut(tween(150)) + slideOutVertically(
+                            targetOffsetY = { -it / 20 },
+                            animationSpec = tween(150)
+                        )
+                    )
+                },
+                label = "screen"
+            ) { current ->
+                when (current) {
+                    "editor" -> {
+                        val editing = editor
+                        if (editing != null) {
+                            PlanEditorScreen(
+                                plan = editing,
+                                onBack = { editor = null },
+                                onSave = {
+                                    engine.savePlan(it)
+                                    engine.setActivePlan(it.id)
+                                    editor = null
+                                }
+                            )
+                        } else {
+                            Spacer(Modifier.fillMaxSize())
+                        }
                     }
-                )
 
-                detail != null -> DetailScreen(
-                    session = detail!!,
-                    onBack = { detail = null },
-                    onExport = { onExportCsv("律动-${formatTime(it.startedAtMs)}.csv", engine.sessionCsv(it)) },
-                    onDelete = {
-                        engine.deleteSession(it.id)
-                        detail = null
+                    "detail" -> {
+                        val viewing = detail
+                        if (viewing != null) {
+                            DetailScreen(
+                                session = viewing,
+                                onBack = { detail = null },
+                                onExport = { onExportCsv("律动-${formatTime(it.startedAtMs)}.csv", engine.sessionCsv(it)) },
+                                onDelete = {
+                                    engine.deleteSession(it.id)
+                                    detail = null
+                                }
+                            )
+                        } else {
+                            Spacer(Modifier.fillMaxSize())
+                        }
                     }
-                )
 
-                trainingFocus -> TrainingScreen(
-                    s = s,
-                    engine = engine,
-                    onPickExercise = { picker = true }
-                )
+                    "training" -> TrainingScreen(
+                        s = s,
+                        engine = engine,
+                        onPickExercise = { picker = true },
+                        onEndTraining = { confirmEndTraining = true }
+                    )
 
-                tab == MainTab.TRAIN -> HomeScreen(
-                    s = s,
-                    engine = engine,
-                    onStartFree = { engine.startFree() },
-                    onOpenPlans = { tab = MainTab.PLANS },
-                    onEditPlan = { editor = it }
-                )
+                    "home" -> HomeScreen(
+                        s = s,
+                        engine = engine,
+                        onStartFree = { engine.startFree() },
+                        onOpenPlans = { tab = MainTab.PLANS },
+                        onEditPlan = { editor = it }
+                    )
 
-                tab == MainTab.PLANS -> PlansScreen(
-                    s = s,
-                    engine = engine,
-                    onEdit = { editor = it },
-                    onNew = { editor = newPlan() }
-                )
+                    "plans" -> PlansScreen(
+                        s = s,
+                        engine = engine,
+                        onEdit = { editor = it },
+                        onNew = { editor = newPlan() }
+                    )
 
-                tab == MainTab.HISTORY -> HistoryScreen(
-                    sessions = s.sessions,
-                    onOpen = { detail = it },
-                    onExportAll = { onExportCsv("律动-全部训练.csv", engine.allSessionsCsv()) }
-                )
+                    "history" -> HistoryScreen(
+                        sessions = s.sessions,
+                        onOpen = { detail = it },
+                        onExportAll = { onExportCsv("律动-全部训练.csv", engine.allSessionsCsv()) }
+                    )
 
-                else -> SettingsScreen(
-                    s = s,
-                    engine = engine,
-                    updateState = updateState,
-                    onExportAll = { onExportCsv("律动-全部训练.csv", engine.allSessionsCsv()) }
-                )
+                    else -> SettingsScreen(
+                        s = s,
+                        engine = engine,
+                        updateState = updateState,
+                        onExportAll = { onExportCsv("律动-全部训练.csv", engine.allSessionsCsv()) }
+                    )
+                }
             }
         }
         if (showBottom) {
@@ -190,6 +264,48 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
                 tab = it
             }
         }
+    }
+
+    if (confirmExit) {
+        AlertDialog(
+            onDismissRequest = { confirmExit = false },
+            title = { Text("退出律动？", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold) },
+            text = { Text("侧滑返回不会直接退出。确定要关闭律动吗？", color = GrayText, fontSize = 11.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmExit = false
+                    (context as? Activity)?.finish()
+                }) { Text("退出", color = Color(0xFFDC2626)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmExit = false }) { Text("留下", color = GrayText) }
+            },
+            containerColor = Paper
+        )
+    }
+
+    if (confirmEndTraining) {
+        AlertDialog(
+            onDismissRequest = { confirmEndTraining = false },
+            title = { Text("结束训练？", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "将结束当前训练并保存已完成的 ${s.liveInfo?.setsDone ?: 0} 组。",
+                    color = GrayText,
+                    fontSize = 11.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmEndTraining = false
+                    engine.endSession()
+                }) { Text("结束并保存", color = Color(0xFFDC2626)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmEndTraining = false }) { Text("继续训练", color = Blue) }
+            },
+            containerColor = Paper
+        )
     }
 
     if (picker) {
@@ -299,17 +415,31 @@ private fun CardBox(
 }
 
 @Composable
-private fun PrimaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun PrimaryButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    background: Color = Ink,
+    height: Dp = 52.dp,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = tween(100),
+        label = "primaryPress"
+    )
     Box(
         modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .clip(RoundedCornerShape(26.dp))
-            .background(Ink)
-            .clickable { onClick() },
+            .height(height)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(height / 2))
+            .background(background)
+            .clickable(interactionSource = interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
+        Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
     }
 }
 
@@ -364,11 +494,6 @@ private fun Divider() {
 }
 
 @Composable
-private fun StatusDot(active: Boolean, color: Color = if (active) Blue else GrayMuted) {
-    Box(Modifier.size(6.dp).clip(CircleShape).background(color))
-}
-
-@Composable
 private fun BottomBar(current: MainTab, onSelect: (MainTab) -> Unit) {
     Column {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
@@ -408,6 +533,94 @@ private fun BottomBar(current: MainTab, onSelect: (MainTab) -> Unit) {
 // ------------------------------------------------------------------ home
 
 @Composable
+private fun BrandMark(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val y = h * 0.55f
+        val path = Path()
+        path.moveTo(w * 0.02f, y)
+        path.lineTo(w * 0.22f, y)
+        path.lineTo(w * 0.30f, h * 0.16f)
+        path.lineTo(w * 0.40f, h * 0.90f)
+        path.lineTo(w * 0.50f, h * 0.38f)
+        path.lineTo(w * 0.58f, y)
+        path.lineTo(w * 0.82f, y)
+        drawPath(
+            path,
+            Ink,
+            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawCircle(Blue, 2.dp.toPx(), Offset(w * 0.90f, y))
+    }
+}
+
+@Composable
+private fun BandLinkIndicator(s: UiState, compact: Boolean = false, onClick: () -> Unit) {
+    val connected = s.bleState is BleState.Connected
+    val busy = s.bleState is BleState.Scanning || s.bleState is BleState.Connecting
+    val failed = s.bleState is BleState.Failed
+    val color = when {
+        connected || busy -> Blue
+        failed -> Color(0xFFDC2626)
+        else -> GrayMuted
+    }
+    val transition = rememberInfiniteTransition(label = "band")
+    val pulse by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart),
+        label = "bandPulse"
+    )
+    val title = when {
+        connected && s.hr > 0 -> "手环已连接"
+        connected -> "已连接 · 等待心率"
+        busy -> "连接手环中…"
+        failed -> "连接失败"
+        else -> "连接手环"
+    }
+    val subtitle = when {
+        connected && s.hr > 0 -> "${s.hr} BPM"
+        connected -> s.node?.name?.ifBlank { "心率广播" } ?: "心率广播"
+        busy -> "请保持手环靠近手机"
+        failed -> "点击重试"
+        else -> s.node?.name?.ifBlank { "小米手环 9" } ?: "小米手环 9"
+    }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Canvas(Modifier.size(24.dp)) {
+            val radius = size.minDimension / 2f
+            if (connected || busy) {
+                drawCircle(
+                    color.copy(alpha = (1f - pulse) * 0.22f),
+                    radius = radius * (0.55f + 0.55f * pulse),
+                    style = Stroke(1.2.dp.toPx())
+                )
+                drawCircle(
+                    color.copy(alpha = (1f - pulse) * 0.12f),
+                    radius = radius * (0.85f + 0.55f * pulse),
+                    style = Stroke(1.dp.toPx())
+                )
+            }
+            drawCircle(color.copy(alpha = 0.16f), radius = 7.dp.toPx())
+            drawCircle(color, radius = 3.dp.toPx())
+        }
+        Spacer(Modifier.width(5.dp))
+        Column {
+            Text(title, color = if (failed) Color(0xFFDC2626) else Ink, fontSize = if (compact) 9.sp else 10.sp, fontWeight = FontWeight.Medium)
+            if (!compact) {
+                Text(subtitle, color = GrayMuted, fontSize = 8.sp, modifier = Modifier.padding(top = 1.dp))
+            }
+        }
+    }
+}
+
+@Composable
 private fun HomeScreen(
     s: UiState,
     engine: Engine,
@@ -428,22 +641,28 @@ private fun HomeScreen(
     ) {
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
+            BrandMark(Modifier.size(20.dp))
+            Spacer(Modifier.width(7.dp))
             Text("律动", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(8.dp))
             Text("LVDONG // TRAINING", color = GrayMuted, fontSize = 8.sp, letterSpacing = 1.4.sp)
             Spacer(Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(s.bleState is BleState.Connected)
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    if (s.bleState is BleState.Connected) "已连接" else "未连接",
-                    color = GrayText,
-                    fontSize = 9.sp
-                )
+            Text(s.clock, color = GrayMuted, fontSize = 10.sp, letterSpacing = 0.6.sp)
+        }
+
+        Spacer(Modifier.height(12.dp))
+        CardBox(padding = 12) {
+            val connected = s.bleState is BleState.Connected
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                BandLinkIndicator(s) { if (!connected) engine.startScan(false) }
+                Spacer(Modifier.weight(1f))
+                TextLink(if (connected) "已连接" else "扫描", if (connected) GrayMuted else Blue) {
+                    if (!connected) engine.startScan(false)
+                }
             }
         }
 
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(20.dp))
         Kicker("00 / TODAY · 今日")
         Spacer(Modifier.height(10.dp))
         Text(
@@ -614,7 +833,12 @@ private fun WeekSparkline(values: List<Long>, modifier: Modifier) {
 // ------------------------------------------------------------------ training
 
 @Composable
-private fun TrainingScreen(s: UiState, engine: Engine, onPickExercise: () -> Unit) {
+private fun TrainingScreen(
+    s: UiState,
+    engine: Engine,
+    onPickExercise: () -> Unit,
+    onEndTraining: () -> Unit
+) {
     val info = s.liveInfo ?: return
     LaunchedEffect(info.phase) {
         if (info.phase == LivePhase.SUMMARY) engine.endSession()
@@ -631,9 +855,11 @@ private fun TrainingScreen(s: UiState, engine: Engine, onPickExercise: () -> Uni
                 .padding(horizontal = 22.dp)
         ) {
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Kicker("SESSION · 训练中", blue = true)
-            Kicker("${info.planName} · ${if (info.planId.isEmpty()) "自由" else "计划"}")
+            BandLinkIndicator(s, compact = true) {
+                if (s.bleState !is BleState.Connected) engine.startScan(false)
+            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -645,6 +871,12 @@ private fun TrainingScreen(s: UiState, engine: Engine, onPickExercise: () -> Uni
             fontWeight = FontWeight.Bold,
             letterSpacing = (-1.8).sp,
             modifier = Modifier.padding(top = 5.dp)
+        )
+        Text(
+            "${info.planName} · ${if (info.planId.isEmpty()) "自由训练" else "计划"}",
+            color = GrayMuted,
+            fontSize = 9.sp,
+            modifier = Modifier.padding(top = 3.dp)
         )
 
         Spacer(Modifier.height(14.dp))
@@ -751,33 +983,68 @@ private fun TrainingScreen(s: UiState, engine: Engine, onPickExercise: () -> Uni
                 .navigationBarsPadding()
                 .padding(horizontal = 22.dp, vertical = 8.dp)
         ) {
-        PrimaryButton(
-            when (info.phase) {
+        Text(
+            "下一步 · " + when (info.phase) {
                 LivePhase.READY -> "开始本组"
                 LivePhase.SET -> "结束本组"
                 LivePhase.REST -> "跳过休息"
                 LivePhase.PAUSED -> "继续"
                 LivePhase.SUMMARY -> "完成"
+            },
+            color = GrayMuted,
+            fontSize = 9.sp,
+            modifier = Modifier.padding(start = 4.dp, bottom = 5.dp)
+        )
+        AnimatedContent(
+            targetState = info.phase,
+            transitionSpec = {
+                fadeIn(tween(180)).togetherWith(fadeOut(tween(120)))
+            },
+            label = "cta"
+        ) { phase ->
+            val label = when (phase) {
+                LivePhase.READY -> "▶  开始本组"
+                LivePhase.SET -> "■  结束本组"
+                LivePhase.REST -> "跳过休息"
+                LivePhase.PAUSED -> "继续"
+                LivePhase.SUMMARY -> "完成"
             }
-        ) {
-            when (info.phase) {
-                LivePhase.READY -> engine.beginSet()
-                LivePhase.SET -> engine.endSet()
-                LivePhase.REST -> engine.endRest(true)
-                LivePhase.PAUSED -> engine.setPaused(false)
-                LivePhase.SUMMARY -> engine.endSession()
+            val color = when (phase) {
+                LivePhase.READY -> Blue
+                LivePhase.SET -> Ink
+                LivePhase.REST -> Blue
+                LivePhase.PAUSED -> Color(0xFFD97706)
+                LivePhase.SUMMARY -> GrayMuted
+            }
+            if (phase == LivePhase.READY) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .border(2.dp, Blue.copy(alpha = 0.18f), RoundedCornerShape(30.dp))
+                        .padding(3.dp)
+                ) {
+                    PrimaryButton(label, background = color, height = 56.dp) { engine.beginSet() }
+                }
+            } else {
+                PrimaryButton(label, background = color, height = 52.dp) {
+                    when (phase) {
+                        LivePhase.SET -> engine.endSet()
+                        LivePhase.REST -> engine.endRest(true)
+                        LivePhase.PAUSED -> engine.setPaused(false)
+                        LivePhase.SUMMARY -> engine.endSession()
+                        else -> Unit
+                    }
+                }
             }
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (info.phase != LivePhase.REST) {
+            if (info.phase == LivePhase.READY || info.phase == LivePhase.SET) {
                 SecondaryButton("跳过本组", Modifier.weight(1f)) { engine.skipSet() }
                 SecondaryButton("换动作", Modifier.weight(1f), onPickExercise)
             }
             if (info.phase != LivePhase.PAUSED) {
                 SecondaryButton("暂停", Modifier.weight(1f)) { engine.setPaused(true) }
-            } else {
-                SecondaryButton("继续", Modifier.weight(1f)) { engine.setPaused(false) }
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -787,7 +1054,7 @@ private fun TrainingScreen(s: UiState, engine: Engine, onPickExercise: () -> Uni
             fontSize = 10.sp,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { engine.endSession() }
+                .clickable { onEndTraining() }
                 .padding(vertical = 6.dp),
             textAlign = TextAlign.Center
         )
@@ -1088,6 +1355,7 @@ private fun PlansScreen(s: UiState, engine: Engine, onEdit: (Plan) -> Unit, onNe
 private fun PlanEditorScreen(plan: Plan, onBack: () -> Unit, onSave: (Plan) -> Unit) {
     var draft by remember(plan.id) { mutableStateOf(plan) }
     var showAdd by remember { mutableStateOf(false) }
+    var customName by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     val scroll = rememberScrollState()
 
@@ -1171,7 +1439,10 @@ private fun PlanEditorScreen(plan: Plan, onBack: () -> Unit, onSave: (Plan) -> U
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color(0xFFF7F8FA))
                 .border(1.dp, Color(0xFFC9D6F2), RoundedCornerShape(14.dp))
-                .clickable { showAdd = true },
+                .clickable {
+                    customName = ""
+                    showAdd = true
+                },
             contentAlignment = Alignment.Center
         ) {
             Text("＋ 添加动作", color = Blue, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -1190,7 +1461,34 @@ private fun PlanEditorScreen(plan: Plan, onBack: () -> Unit, onSave: (Plan) -> U
             onDismissRequest = { showAdd = false },
             title = { Text("添加动作", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
-                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(
+                        value = customName,
+                        onValueChange = { customName = it.take(20) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
+                        placeholder = { Text("自定义动作名称，如：农夫行走", fontSize = 11.sp) }
+                    )
+                    TextButton(
+                        enabled = customName.isNotBlank(),
+                        onClick = {
+                            val name = customName.trim()
+                            if (name.isNotEmpty()) {
+                                draft = draft.copy(
+                                    exercises = draft.exercises + PlanExercise(
+                                        exerciseId = "custom-${UUID.randomUUID()}",
+                                        name = name,
+                                        sets = listOf(PlanSet(reps = 8))
+                                    )
+                                )
+                                customName = ""
+                                showAdd = false
+                            }
+                        }
+                    ) { Text("添加自定义动作", color = if (customName.isNotBlank()) Blue else GrayMuted) }
+                    Text("或选择内置动作", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
                     Exercise.DEFAULT.filter { it.id !in used }.forEach { ex ->
                         Text(
                             ex.name,
@@ -1604,10 +1902,15 @@ private fun HrChart(session: Session, modifier: Modifier) {
         }
 
         if (session.hr.size >= 2) {
+            val raw = session.hr
+            val step = (raw.size / 600).coerceAtLeast(1)
+            val samples = if (step == 1) raw else raw.filterIndexed { index, _ ->
+                index % step == 0 || index == raw.lastIndex
+            }
             val t0 = session.startedAtMs.toFloat()
-            val t1 = (session.endedAtMs ?: session.hr.last().tMs).toFloat().coerceAtLeast(t0 + 1f)
+            val t1 = (session.endedAtMs ?: raw.last().tMs).toFloat().coerceAtLeast(t0 + 1f)
             val path = Path()
-            session.hr.forEachIndexed { i, sample ->
+            samples.forEachIndexed { i, sample ->
                 val x = plotLeft + ((sample.tMs - t0) / (t1 - t0)).coerceIn(0f, 1f) * (plotRight - plotLeft)
                 val y = plotTop + (1f - ((sample.bpm - minBpm) / (maxBpm - minBpm)).coerceIn(0f, 1f)) * (plotBottom - plotTop)
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
@@ -1722,14 +2025,10 @@ private fun SettingsScreen(
                 Text("心率设备", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(7.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            StatusDot(s.bleState is BleState.Connected)
-                            Spacer(Modifier.width(6.dp))
-                            Text(bleText(s.bleState), color = Ink, fontSize = 11.sp)
-                        }
-                        Text(s.hrSource, color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(start = 12.dp, top = 2.dp))
+                    BandLinkIndicator(s) {
+                        if (s.bleState !is BleState.Connected) engine.startScan(false)
                     }
+                    Spacer(Modifier.weight(1f))
                     TextLink("扫描", Blue) { engine.startScan(false) }
                 }
                 if (s.devices.isNotEmpty()) {
@@ -1746,17 +2045,6 @@ private fun SettingsScreen(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text("请在手环设置中开启「心率广播」", color = GrayMuted, fontSize = 8.sp)
-            }
-        }
-
-        Spacer(Modifier.height(9.dp))
-        CardBox(padding = 12) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("演示模式", color = Ink, fontSize = 12.sp)
-                    Text("无手环时合成心率，用于预览", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 2.dp))
-                }
-                Switch(checked = s.demo, onCheckedChange = { engine.setDemo(it) })
             }
         }
 
@@ -1994,14 +2282,6 @@ private fun SettingsScreen(
             containerColor = Paper
         )
     }
-}
-
-private fun bleText(state: BleState): String = when (state) {
-    BleState.Idle -> "未连接"
-    BleState.Scanning -> "扫描中…"
-    BleState.Connected -> "已连接"
-    is BleState.Connecting -> "连接中…"
-    is BleState.Failed -> "连接失败：${state.message}"
 }
 
 @Composable

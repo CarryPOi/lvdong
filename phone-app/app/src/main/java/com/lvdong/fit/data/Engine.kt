@@ -34,8 +34,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
-import kotlin.math.sin
-import kotlin.random.Random
 
 enum class LivePhase { READY, SET, REST, PAUSED, SUMMARY }
 
@@ -93,7 +91,6 @@ data class UiState(
     val sessions: List<Session> = emptyList(),
     val lastSummary: SessionSummary? = null,
     val exercises: List<Exercise> = Exercise.DEFAULT,
-    val demo: Boolean = false,
     val error: String? = null,
     val clock: String = "--:--:--",
     val plans: List<Plan> = emptyList(),
@@ -254,7 +251,6 @@ class Engine private constructor(private val app: Application) {
             restSeconds = settings.restSeconds,
             maxHr = settings.maxHr,
             exercises = settings.exercises,
-            demo = settings.demo,
             plans = planList,
             activePlanId = activePlanId
         )
@@ -265,7 +261,6 @@ class Engine private constructor(private val app: Application) {
     private var hrClient: HeartRateClient? = null
     private var live: LiveSession? = null
     private var started = false
-    private var demoJob: Job? = null
     private val hrBuffer = ArrayDeque<Int>()
     private var lastSampleAt = 0L
     private var lastHrSentAt = 0L
@@ -285,7 +280,6 @@ class Engine private constructor(private val app: Application) {
         startWearable()
         startBle()
         startTicker()
-        if (settings.demo) startDemo()
     }
 
     private fun startWearable() {
@@ -335,7 +329,7 @@ class Engine private constructor(private val app: Application) {
             }
 
             override fun onHeartRate(bpm: Int, rrMs: Int?, contact: Boolean?) {
-                onHr(bpm, fromDemo = false)
+                onHr(bpm)
             }
         })
         hrClient = c
@@ -343,9 +337,8 @@ class Engine private constructor(private val app: Application) {
 
     // ---------------- 心率 ----------------
 
-    private fun onHr(bpm: Int, fromDemo: Boolean) {
+    private fun onHr(bpm: Int) {
         val s = _state.value
-        if (!fromDemo && s.demo) return
         if (bpm <= 0) return
         hrBuffer.addLast(bpm)
         while (hrBuffer.size > 5) hrBuffer.removeFirst()
@@ -356,7 +349,7 @@ class Engine private constructor(private val app: Application) {
                 hr = smooth,
                 zone = zone,
                 hrHistory = (it.hrHistory + smooth).takeLast(180),
-                hrSource = if (s.demo) "演示数据" else "手环心率广播"
+                hrSource = "手环心率广播"
             )
         }
         val now = System.currentTimeMillis()
@@ -905,10 +898,6 @@ class Engine private constructor(private val app: Application) {
     }
 
     fun startScan(broad: Boolean = false) {
-        if (settings.demo) {
-            _state.update { it.copy(demo = true, error = null) }
-            return
-        }
         hrClient?.startScan(broad)
     }
 
@@ -917,35 +906,16 @@ class Engine private constructor(private val app: Application) {
         hrClient?.connect(address)
     }
 
+    /** 启动/回前台时尝试恢复上次心率设备；失败只更新状态，不弹大错误。 */
+    fun connectLastHr() {
+        val address = settings.lastDeviceAddress ?: return
+        val state = _state.value.bleState
+        if (state is BleState.Connected || state is BleState.Connecting || state is BleState.Scanning) return
+        hrClient?.connect(address)
+    }
+
     fun disconnectHr() {
         hrClient?.disconnect()
-    }
-
-    fun setDemo(on: Boolean) {
-        settings.demo = on
-        _state.update { it.copy(demo = on, hrSource = if (on) "演示数据" else "未连接", hr = 0, zone = Zone.REST) }
-        if (on) {
-            startDemo()
-        } else {
-            demoJob?.cancel()
-            demoJob = null
-        }
-    }
-
-    private fun startDemo() {
-        demoJob?.cancel()
-        demoJob = scope.launch {
-            var t = 0.0
-            while (isActive) {
-                t += 1.0
-                val active = live != null && live!!.phase != LivePhase.PAUSED
-                val base = if (active) 128.0 else 84.0
-                val swing = if (active) 26.0 * sin(t / 12.0) else 6.0 * sin(t / 30.0)
-                val bpm = (base + swing + Random.nextInt(-3, 4)).toInt().coerceIn(60, 190)
-                onHr(bpm, fromDemo = true)
-                delay(1000)
-            }
-        }
     }
 
     // ---------------- 定时器 ----------------
@@ -953,11 +923,11 @@ class Engine private constructor(private val app: Application) {
     private fun startTicker() {
         scope.launch {
             while (isActive) {
-                delay(500)
+                delay(1000)
                 tickCounter++
                 if (live != null) {
                     publishLive()
-                    if (tickCounter % 2 == 0) sendState()
+                    sendState()
                 }
                 _state.update { it.copy(clock = clockFormatter.format(Instant.now())) }
             }
@@ -1006,7 +976,6 @@ class Engine private constructor(private val app: Application) {
     }
 
     fun shutdown() {
-        demoJob?.cancel()
         scope.cancel()
     }
 }

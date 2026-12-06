@@ -2,7 +2,7 @@
 
 ## 版本
 
-- 版本号：`1.5.0`（手机端）
+- 版本号：`1.6.0`（手机端）
 - 基线 tag：`v1.0.0-baseline`
 - 仓库：https://github.com/CarryPOi/lvdong
 - 基线 commit：见 `git log --oneline -1`
@@ -11,13 +11,14 @@
 
 | 文件 | SHA-256 |
 |---|---|
-| `dist/lvdong-phone.apk` | `D1AD5A173C0A0D614558992A282CF059BE3EF7767805A3D91C16DA1F55B9493F` |
+| `dist/lvdong-phone.apk` | `4285BF3FB8A74C4DBB982ED1518A5610AA8AAB1D10146747ABD9D58A1BAEABBD` |
 | `dist/com.lvdong.fit.rpk` | `32DE8CC36F63F6713A6EE2949BEC0B2F8A8AFE02AEA48187302E49BCC744BB38` |
 | `phone-app/app/libs/xms-wearable-lib_1.4_release.aar` | `9C40FD1C5409BB948523D503AF71E2978AE522C35636AFE7D64F474C0F6BC195` |
 
+> v1.6.0 新增：首页/训练页手环连接动画、侧滑返回保护、自定义动作名、训练主按钮与过渡动画、删除演示模式、浅色启动图标。
 > v1.5.0 起手机端支持应用内在线升级：默认读取 GitHub Releases 的 `latest/download/update.json`，
 > 下载后校验 SHA-256、包名、versionCode 与签名证书，再调起系统安装器。
-> 首个 Release：https://github.com/CarryPOi/lvdong/releases/tag/v1.5.0
+> 已发布：https://github.com/CarryPOi/lvdong/releases/tag/v1.5.0
 > 发布流程见 [release.md](release.md)。
 
 

@@ -60,7 +60,7 @@
 `id / startedAtMs / endedAtMs / elapsedMs / maxHr / exerciseOrder / sets[] / hr[]`。
 写入先写 `.tmp` 再 rename，避免半截文件。
 
-设置存 `SharedPreferences`：最大心率、组间休息、动作库、上次心率设备地址、演示模式。
+设置存 `SharedPreferences`：最大心率、组间休息、动作库、上次心率设备地址、在线更新选项。
 
 ## 关键设计取舍
 

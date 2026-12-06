@@ -380,11 +380,17 @@ class UpdateManager private constructor(private val app: Application) {
             .joinToString("") { "%02x".format(it) }
     }
 
-    private fun friendly(e: Throwable): String = when (e) {
-        is UnknownHostException -> "无法连接更新源（网络或 DNS）"
-        is SocketTimeoutException -> "连接更新源超时"
-        is IOException -> e.message ?: "网络错误"
-        else -> e.message ?: "更新失败"
+    private fun friendly(e: Throwable): String {
+        val raw = e.message ?: ""
+        if (e is java.io.EOFException || raw.contains("unexpected end of stream", ignoreCase = true)) {
+            return "下载连接中断，请重试"
+        }
+        return when (e) {
+            is UnknownHostException -> "无法连接更新源（网络或 DNS）"
+            is SocketTimeoutException -> "连接更新源超时"
+            is IOException -> raw.ifBlank { "网络错误" }
+            else -> raw.ifBlank { "更新失败" }
+        }
     }
 
     private fun cleanupOldFiles() {

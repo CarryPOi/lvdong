@@ -68,7 +68,19 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         Engine.get().refreshWearable()
         startBridgeService()
+        if (hasBlePermissions()) Engine.get().connectLastHr()
         UpdateManager.get().checkIfDue(Engine.get().state.value.sessionActive)
+    }
+
+    private fun hasBlePermissions(): Boolean {
+        val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        return needed.all {
+            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+        }
     }
 
     /**
@@ -76,14 +88,7 @@ class MainActivity : ComponentActivity() {
      * interconnect 会断。因此只要蓝牙权限齐了就常驻前台服务。
      */
     private fun startBridgeService() {
-        val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
-        val granted = needed.all {
-            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
-        }
+        val granted = hasBlePermissions()
         if (!granted) return
         runCatching { TrainingService.start(this) }
     }
@@ -93,7 +98,10 @@ class MainActivity : ComponentActivity() {
         val context = LocalContext.current
         val launcher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
-        ) { startBridgeService() }
+        ) {
+            startBridgeService()
+            if (hasBlePermissions()) Engine.get().connectLastHr()
+        }
 
         LaunchedEffect(Unit) {
             val wanted = buildList {

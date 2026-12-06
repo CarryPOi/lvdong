@@ -116,10 +116,6 @@ class Settings(context: Context) {
         get() = sp.getInt("rest_seconds", 90)
         set(value) = sp.edit().putInt("rest_seconds", value.coerceIn(10, 600)).apply()
 
-    var demo: Boolean
-        get() = sp.getBoolean("demo", false)
-        set(value) = sp.edit().putBoolean("demo", value).apply()
-
     var lastDeviceAddress: String?
         get() = sp.getString("last_device", null)
         set(value) = sp.edit().putString("last_device", value).apply()
