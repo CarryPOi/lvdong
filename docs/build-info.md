@@ -17,6 +17,7 @@
 
 > v1.5.0 起手机端支持应用内在线升级：默认读取 GitHub Releases 的 `latest/download/update.json`，
 > 下载后校验 SHA-256、包名、versionCode 与签名证书，再调起系统安装器。
+> 首个 Release：https://github.com/CarryPOi/lvdong/releases/tag/v1.5.0
 > 发布流程见 [release.md](release.md)。
 
 
