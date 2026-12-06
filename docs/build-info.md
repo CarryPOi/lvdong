@@ -12,7 +12,7 @@
 | 文件 | SHA-256 |
 |---|---|
 | `dist/lvdong-phone.apk` | `6080798FC69128905DF227584C490CB498C344FDB26621A2B06F928BFA5D4C6B` |
-| GitHub Release `lvdong-1.9.1.apk` | 由 CI 构建，见 Release 页面与 `update.json` |
+| GitHub Release `lvdong-1.9.1.apk` | `268121D9EAE7C7D7DA6311D732FF20816097D212CC5998C7C17E252FC02B4088` |
 | `dist/com.lvdong.fit.rpk` | `32DE8CC36F63F6713A6EE2949BEC0B2F8A8AFE02AEA48187302E49BCC744BB38` |
 
 > v1.9.1 修复：AI 支持多套独立计划并分别排期；移除已废弃的小米穿戴 SDK / 手环快应用通道与「下发手环失败」提示；
