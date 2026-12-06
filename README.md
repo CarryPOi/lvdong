@@ -97,7 +97,7 @@ v1.5.0 起：
 
 发布新版本见 [docs/release.md](docs/release.md)。
 
-> 首个 v1.5.0 Release 已发布（APK + `update.json`），默认更新源可直接使用；后续版本按同一流程发布。
+> v1.6.0 已发布（APK + `update.json`），默认更新源可直接使用；后续版本按同一流程发布。
 
 ## 数据口径
 

@@ -18,7 +18,7 @@
 > v1.6.0 新增：首页/训练页手环连接动画、侧滑返回保护、自定义动作名、训练主按钮与过渡动画、删除演示模式、浅色启动图标。
 > v1.5.0 起手机端支持应用内在线升级：默认读取 GitHub Releases 的 `latest/download/update.json`，
 > 下载后校验 SHA-256、包名、versionCode 与签名证书，再调起系统安装器。
-> 已发布：https://github.com/CarryPOi/lvdong/releases/tag/v1.5.0
+> 已发布：https://github.com/CarryPOi/lvdong/releases/tag/v1.6.0
 > 发布流程见 [release.md](release.md)。
 
 
