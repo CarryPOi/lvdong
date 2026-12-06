@@ -14,10 +14,15 @@ import com.lvdong.fit.core.ScheduleRules
 import java.util.UUID
 
 /**
- * 把模型返回的 JSON 解析成 Plan + 排期草稿，并做范围夹紧与兜底。
+ * 把模型返回的 JSON 解析成「一批」计划（1–6 套），每套带自己的排期草稿。
+ * 兼容旧的单计划格式（根节点直接是 {name, exercises, weeklySchedule}）。
  * 解析失败抛 [AiException]，调用方负责展示错误且不落库。
  */
 object AiPlanParser {
+
+    const val MAX_PLANS = 6
+    private const val MAX_EXERCISES_PER_PLAN = 12
+    private const val MAX_SETS_PER_EXERCISE = 10
 
     fun parse(
         raw: String,
@@ -26,33 +31,94 @@ object AiPlanParser {
         durationMin: Int = 60,
         preferredStartMinute: Int? = null,
         existingSchedule: List<ScheduleEntry> = emptyList()
-    ): AiPlanResult {
+    ): AiPlanResult = parseBatch(
+        raw = raw,
+        availableExercises = availableExercises,
+        allowedDays = allowedDays,
+        durationMin = durationMin,
+        preferredStartMinute = preferredStartMinute,
+        existingSchedule = existingSchedule
+    ).plans.first()
+
+    fun parseBatch(
+        raw: String,
+        availableExercises: List<Exercise>,
+        allowedDays: List<Int> = emptyList(),
+        durationMin: Int = 60,
+        preferredStartMinute: Int? = null,
+        existingSchedule: List<ScheduleEntry> = emptyList()
+    ): AiPlanBatch {
         val json = extractJson(raw)
         val root = runCatching { JsonParser.parseString(json).asJsonObject }
             .getOrElse { throw AiException("AI 返回的计划无法解析，请重新生成") }
 
         val warnings = mutableListOf<String>()
-        val name = root.optString("name").trim().ifBlank { "AI 计划" }.take(24)
-        val defaultRest = clampRest(root.optInt("defaultRestSeconds", 90))
+        val results = mutableListOf<AiPlanResult>()
 
-        val exercises = mutableListOf<PlanExercise>()
-        val exerciseArray = root.getAsJsonArray("exercises")
-        if (exerciseArray != null) {
-            exerciseArray.take(12).forEach { element ->
-                val ex = parseExercise(element, availableExercises) ?: return@forEach
-                exercises.add(ex)
+        val plansArray = root.get("plans")?.takeIf { it.isJsonArray }?.asJsonArray
+        val safeDuration = durationMin.coerceIn(10, 180)
+
+        if (plansArray != null) {
+            if (plansArray.size() > MAX_PLANS) {
+                warnings.add("计划数量超过 $MAX_PLANS 套，已保留前 $MAX_PLANS 套")
             }
+            plansArray.take(MAX_PLANS).forEachIndexed { index, element ->
+                val obj = element.takeIf { it.isJsonObject }?.asJsonObject
+                val parsed = obj?.let { parseOne(it, availableExercises, allowedDays, safeDuration, preferredStartMinute) }
+                if (parsed == null) {
+                    warnings.add("第 ${index + 1} 套计划没有有效动作，已跳过")
+                } else {
+                    results.add(parsed)
+                }
+            }
+        } else {
+            // 旧格式：根节点就是单个计划
+            val single = parseOne(root, availableExercises, allowedDays, safeDuration, preferredStartMinute)
+                ?: throw AiException("AI 返回的计划没有有效动作，请重新生成")
+            results.add(single)
         }
-        if (exercises.isEmpty()) {
+
+        if (results.isEmpty()) {
             throw AiException("AI 返回的计划没有有效动作，请重新生成")
         }
 
+        ensureUniqueNames(results, warnings)
+        distributeRemainingDays(results, allowedDays, safeDuration, preferredStartMinute, warnings)
+        detectCrossPlanConflicts(results, warnings)
+
+        return AiPlanBatch(plans = results, warnings = warnings)
+    }
+
+    /** 剥离 ```json 围栏，取第一个 { 到最后一个 }。 */
+    fun extractJson(raw: String): String {
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        if (start < 0 || end <= start) throw AiException("AI 返回的内容不是计划 JSON，请重新生成")
+        return raw.substring(start, end + 1)
+    }
+
+    private fun parseOne(
+        obj: JsonObject,
+        available: List<Exercise>,
+        allowedDays: List<Int>,
+        durationMin: Int,
+        preferredStartMinute: Int?
+    ): AiPlanResult? {
+        val warnings = mutableListOf<String>()
+        val name = obj.optString("name").trim().ifBlank { "AI 计划" }.take(24)
+        val defaultRest = clampRest(obj.optInt("defaultRestSeconds", 90))
+
+        val exercises = mutableListOf<PlanExercise>()
+        obj.getAsJsonArray("exercises")?.take(MAX_EXERCISES_PER_PLAN)?.forEach { element ->
+            parseExercise(element, available)?.let { exercises.add(it) }
+        }
+        if (exercises.isEmpty()) return null
+
         val drafts = parseSchedule(
-            root = root,
+            root = obj,
             allowedDays = allowedDays,
-            durationMin = durationMin.coerceIn(10, 180),
+            durationMin = durationMin,
             preferredStartMinute = preferredStartMinute,
-            existingSchedule = existingSchedule,
             warnings = warnings
         )
 
@@ -65,21 +131,13 @@ object AiPlanParser {
         return AiPlanResult(plan = plan, drafts = drafts, warnings = warnings)
     }
 
-    /** 剥离 ```json 围栏，取第一个 { 到最后一个 }。 */
-    fun extractJson(raw: String): String {
-        val start = raw.indexOf('{')
-        val end = raw.lastIndexOf('}')
-        if (start < 0 || end <= start) throw AiException("AI 返回的内容不是计划 JSON，请重新生成")
-        return raw.substring(start, end + 1)
-    }
-
     private fun parseExercise(element: JsonElement, available: List<Exercise>): PlanExercise? {
         val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: return null
         val name = obj.optString("name").trim().take(20)
         if (name.isBlank()) return null
 
         val sets = mutableListOf<PlanSet>()
-        obj.getAsJsonArray("sets")?.take(10)?.forEach { setElement ->
+        obj.getAsJsonArray("sets")?.take(MAX_SETS_PER_EXERCISE)?.forEach { setElement ->
             val setObj = setElement.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
             val reps = setObj.optInt("reps", 0).coerceIn(0, 100)
             val weight = setObj.optDouble("weightKg", 0.0).coerceIn(0.0, 500.0)
@@ -104,53 +162,124 @@ object AiPlanParser {
         allowedDays: List<Int>,
         durationMin: Int,
         preferredStartMinute: Int?,
-        existingSchedule: List<ScheduleEntry>,
         warnings: MutableList<String>
     ): List<ScheduleDraft> {
         val parsed = mutableListOf<ScheduleDraft>()
-        val array = root.getAsJsonArray("weeklySchedule")
-        if (array != null) {
-            array.take(7).forEach { element ->
-                val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
-                val day = obj.optInt("dayOfWeek", 0)
-                if (day !in 1..7) return@forEach
-                if (parsed.any { it.dayOfWeek == day }) return@forEach
+        root.getAsJsonArray("weeklySchedule")?.take(7)?.forEach { element ->
+            val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+            val day = obj.optInt("dayOfWeek", 0)
+            if (day !in 1..7) return@forEach
+            if (parsed.any { it.dayOfWeek == day }) return@forEach
 
-                var start = ScheduleRules.parseClock(obj.optString("start").takeIf { it.isNotBlank() })
-                var end = ScheduleRules.parseClock(obj.optString("end").takeIf { it.isNotBlank() })
-                if (start != null && end != null && end <= start) {
-                    end = (start + durationMin).coerceAtMost(1440)
-                } else if (start != null && end == null) {
-                    end = (start + durationMin).coerceAtMost(1440)
-                }
-                parsed.add(ScheduleDraft(dayOfWeek = day, startMinute = start, endMinute = end))
+            val start = ScheduleRules.parseClock(obj.optString("start").takeIf { it.isNotBlank() })
+            var end = ScheduleRules.parseClock(obj.optString("end").takeIf { it.isNotBlank() })
+            if (start != null && end != null && end <= start) {
+                end = (start + durationMin).coerceAtMost(1440)
+            } else if (start != null && end == null) {
+                end = (start + durationMin).coerceAtMost(1440)
             }
+            parsed.add(ScheduleDraft(dayOfWeek = day, startMinute = start, endMinute = end))
         }
 
         if (allowedDays.isEmpty()) return parsed
-
         val allowed = allowedDays.filter { it in 1..7 }.distinct()
         val inAllowed = parsed.filter { it.dayOfWeek in allowed }
-        if (inAllowed.size != parsed.size) {
-            warnings.add("已按你的可训练日调整了星期")
-        }
-        if (inAllowed.isNotEmpty()) {
-            return inAllowed
-        }
+        if (inAllowed.size != parsed.size) warnings.add("已按你的可训练日调整了星期")
+        return inAllowed
+    }
 
-        // AI 没给出可用安排：按用户选的训练日兜底，不编造时间之外的日期
-        warnings.add("AI 没有给出周安排，已按你选的训练日生成")
-        return allowed.map { day ->
+    /** 同一请求里名字不能重复，重复的自动加序号。 */
+    private fun ensureUniqueNames(results: MutableList<AiPlanResult>, warnings: MutableList<String>) {
+        val used = mutableSetOf<String>()
+        results.forEachIndexed { index, result ->
+            var name = result.plan.name
+            if (!used.add(name)) {
+                var suffix = 2
+                while (!used.add("$name $suffix")) suffix++
+                name = "$name $suffix"
+                results[index] = result.copy(plan = result.plan.copy(name = name))
+            }
+        }
+        if (results.size > 1) {
+            val duplicated = results.groupBy { it.plan.name }.any { it.value.size > 1 }
+            if (duplicated) warnings.add("有重复的计划名，已自动加序号")
+        }
+    }
+
+    /**
+     * 用户选了训练日、但某些计划没有安排时，把剩余训练日轮流分配给它，
+     * 每天最多一个时段，避免多套计划抢同一天。
+     */
+    private fun distributeRemainingDays(
+        results: MutableList<AiPlanResult>,
+        allowedDays: List<Int>,
+        durationMin: Int,
+        preferredStartMinute: Int?,
+        warnings: MutableList<String>
+    ) {
+        val allowed = allowedDays.filter { it in 1..7 }.distinct()
+        if (allowed.isEmpty() || results.isEmpty()) return
+
+        val usedDays = results.flatMap { it.drafts }.map { it.dayOfWeek }.toMutableSet()
+        var remaining = allowed.filterNot { it in usedDays }.toMutableList()
+        if (remaining.isEmpty()) return
+
+        // 只有一套计划时，把选中的训练日都给它（同一套计划一周练多次）
+        if (results.size == 1 && results.first().drafts.isEmpty()) {
             val start = preferredStartMinute
             val end = start?.let { (it + durationMin).coerceAtMost(1440) }
-            ScheduleDraft(dayOfWeek = day, startMinute = start, endMinute = end)
+            val drafts = allowed.map { ScheduleDraft(it, start, end) }
+            results[0] = results[0].copy(drafts = drafts)
+            warnings.add("AI 没有给出周安排，已按你选的训练日补全")
+            return
+        }
+
+        // 多套计划：把剩余训练日轮流分给还没有安排的计划，每天最多一个时段
+        var assignedAny = false
+        results.forEachIndexed { index, result ->
+            if (result.drafts.isNotEmpty()) return@forEachIndexed
+            if (remaining.isEmpty()) return@forEachIndexed
+            val day = remaining.removeAt(0)
+            val start = preferredStartMinute
+            val end = start?.let { (it + durationMin).coerceAtMost(1440) }
+            results[index] = result.copy(drafts = listOf(ScheduleDraft(day, start, end)))
+            usedDays.add(day)
+            assignedAny = true
+        }
+        if (assignedAny) warnings.add("AI 没有给出完整周安排，已按你选的训练日补全")
+        if (remaining.isNotEmpty()) {
+            warnings.add("还有 ${remaining.size} 天没有安排到计划，可手动添加时段")
         }
     }
 
-    private fun clampRest(value: Int): Int = when {
-        value <= 0 -> 0
-        else -> value.coerceIn(10, 600)
+    /** 不同计划之间排到同一天且时间重叠时给出提示。 */
+    private fun detectCrossPlanConflicts(results: List<AiPlanResult>, warnings: MutableList<String>) {
+        val entries = results.mapIndexed { index, result ->
+            result.drafts.map { draft ->
+                Triple(index, draft.dayOfWeek, draft)
+            }
+        }.flatten()
+
+        for (i in entries.indices) {
+            for (j in i + 1 until entries.size) {
+                val a = entries[i]
+                val b = entries[j]
+                if (a.first == b.first) continue
+                if (a.second != b.second) continue
+                val aS = a.third.startMinute ?: continue
+                val aE = a.third.endMinute ?: continue
+                val bS = b.third.startMinute ?: continue
+                val bE = b.third.endMinute ?: continue
+                if (aS < bE && bS < aE) {
+                    val nameA = results[a.first].plan.name
+                    val nameB = results[b.first].plan.name
+                    warnings.add("「$nameA」与「$nameB」在${ScheduleRules.dayLabel(a.second)}的时段重叠")
+                }
+            }
+        }
     }
+
+    private fun clampRest(value: Int): Int = if (value <= 0) 0 else value.coerceIn(10, 600)
 
     private fun JsonObject.optString(key: String): String {
         val element = get(key) ?: return ""

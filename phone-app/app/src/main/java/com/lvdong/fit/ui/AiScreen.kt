@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lvdong.fit.ai.AiAdvice
 import com.lvdong.fit.ai.AiMode
+import com.lvdong.fit.ai.AiPlanBatch
 import com.lvdong.fit.ai.AiPlanInput
 import com.lvdong.fit.ai.AiRepository
 import com.lvdong.fit.ai.AiUiState
@@ -121,11 +122,26 @@ internal fun AiScreen(
         if (!consent) {
             CardBox(padding = 14) {
                 Column {
-                    Text("需要授权读取数据", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("需要授权读取数据", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "推荐开启",
+                            color = Green,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(GreenPale)
+                                .border(1.dp, GreenLine, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                     Text(
-                        "AI 会读取你的训练记录、身体数据和周计划，并发送到你配置的接口。原始心率采样和 Key 不会发送。",
+                        "开启后 AI 才能结合你的训练记录、身体数据和周计划给出针对性建议。只发送摘要，不发送原始心率采样和设备信息，可随时在设置里关闭。",
                         color = GrayMuted,
                         fontSize = 9.sp,
+                        lineHeight = 15.sp,
                         modifier = Modifier.padding(top = 4.dp)
                     )
                     Spacer(Modifier.height(8.dp))
@@ -163,15 +179,56 @@ private fun PlanSection(engine: Engine, aiState: AiUiState, onSaved: (Plan, Int)
     var equipment by remember { mutableStateOf("健身房") }
     var level by remember { mutableStateOf("中级") }
     var note by remember { mutableStateOf("") }
+    var planCount by remember { mutableStateOf(1) }
 
-    val result = (aiState as? AiUiState.PlanReady)?.result
+    val batch = (aiState as? AiUiState.PlanReady)?.batch
 
-    if (result == null) {
+    if (batch == null) {
         CardBox(padding = 14) {
             Column {
-                Kicker("目标")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Kicker("目标")
+                    Spacer(Modifier.weight(1f))
+                    Text("计划套数", color = GrayMuted, fontSize = 8.sp)
+                }
                 Spacer(Modifier.height(6.dp))
-                OptionChips(listOf("增肌", "减脂", "力量", "耐力", "保持"), goal) { goal = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OptionChips(listOf("增肌", "减脂", "力量", "耐力", "保持"), goal) { goal = it }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (1..6).forEach { count ->
+                        val active = count == planCount
+                        Box(
+                            Modifier
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (active) BluePale else Paper)
+                                .border(1.dp, if (active) BlueSoft else Line, RoundedCornerShape(9.dp))
+                                .clickable { planCount = count }
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "${count} 套",
+                                color = if (active) Blue else GrayText,
+                                fontSize = 9.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+                Text(
+                    when (planCount) {
+                        1 -> "生成 1 个计划"
+                        2 -> "生成 2 个独立计划（例如 上肢 / 下肢）"
+                        3 -> "生成 3 个独立计划（例如 推 / 拉 / 腿）"
+                        else -> "生成 $planCount 个独立计划"
+                    },
+                    color = GrayMuted,
+                    fontSize = 8.sp,
+                    modifier = Modifier.padding(top = 5.dp)
+                )
                 Spacer(Modifier.height(12.dp))
                 Kicker("每周训练日")
                 Spacer(Modifier.height(6.dp))
@@ -190,6 +247,9 @@ private fun PlanSection(engine: Engine, aiState: AiUiState, onSaved: (Plan, Int)
                             Text(ScheduleRules.DAY_LABELS[day - 1].takeLast(1), color = if (active) Blue else GrayText, fontSize = 10.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
                         }
                     }
+                }
+                if (planCount > 1 && days.isNotEmpty()) {
+                    Text("多个计划会把这些训练日平均分配，每天只排一套", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.padding(top = 4.dp))
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -230,13 +290,18 @@ private fun PlanSection(engine: Engine, aiState: AiUiState, onSaved: (Plan, Int)
                 Spacer(Modifier.height(6.dp))
                 OptionChips(listOf("新手", "中级", "进阶"), level) { level = it }
                 Spacer(Modifier.height(12.dp))
-                Kicker("具体需求")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Kicker("具体需求")
+                    Spacer(Modifier.weight(1f))
+                    Text("${note.length}/600", color = GrayMuted, fontSize = 8.sp)
+                }
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = note,
-                    onValueChange = { note = it.take(200) },
+                    onValueChange = { note = it.take(600) },
                     minLines = 3,
-                    placeholder = { Text("例如：膝盖不适，深蹲换成箱式深蹲，不要跳跃。", fontSize = 10.sp) },
+                    maxLines = 8,
+                    placeholder = { Text("例如：推拉腿三分化，每周一三五晚上 7 点，每次 1 小时，膝盖不适不要跳跃。", fontSize = 10.sp) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp)
@@ -255,7 +320,8 @@ private fun PlanSection(engine: Engine, aiState: AiUiState, onSaved: (Plan, Int)
                                 durationMin = duration.toIntOrNull()?.coerceIn(10, 180) ?: 60,
                                 equipment = equipment,
                                 level = level,
-                                note = note
+                                note = note,
+                                planCount = planCount
                             ),
                             userData = engine.coachSnapshot(),
                             availableExercises = s.exercises,
@@ -269,11 +335,9 @@ private fun PlanSection(engine: Engine, aiState: AiUiState, onSaved: (Plan, Int)
         return
     }
 
-    PlanPreview(
+    PlanBatchPreview(
         engine = engine,
-        plan = result.plan,
-        drafts = result.drafts,
-        warnings = result.warnings,
+        batch = batch,
         working = aiState is AiUiState.Working,
         onRegenerate = { repo.reset() },
         onSaved = onSaved
@@ -281,80 +345,143 @@ private fun PlanSection(engine: Engine, aiState: AiUiState, onSaved: (Plan, Int)
 }
 
 @Composable
-private fun PlanPreview(
+private fun PlanBatchPreview(
     engine: Engine,
-    plan: Plan,
-    drafts: List<ScheduleDraft>,
-    warnings: List<String>,
+    batch: AiPlanBatch,
     working: Boolean,
     onRegenerate: () -> Unit,
     onSaved: (Plan, Int) -> Unit
 ) {
-    var selected by remember(plan.id) { mutableStateOf(drafts.indices.toSet()) }
+    var planSelected by remember(batch) { mutableStateOf(batch.plans.indices.toSet()) }
+    var draftSelected by remember(batch) {
+        mutableStateOf(
+            batch.plans.flatMapIndexed { planIndex, result ->
+                result.drafts.indices.map { setIndex -> planIndex to setIndex }
+            }.toSet()
+        )
+    }
+
+    val totalDrafts = batch.plans.sumOf { it.drafts.size }
+    val chosenPlans = batch.plans.filterIndexed { index, _ -> index in planSelected }
+    val chosenDrafts = batch.plans.flatMapIndexed { planIndex, result ->
+        if (planIndex !in planSelected) emptyList()
+        else result.drafts.filterIndexed { setIndex, _ -> (planIndex to setIndex) in draftSelected }
+    }
 
     CardBox(padding = 14) {
         Column {
-            Text(plan.name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "${plan.exercises.size} 个动作 · ${plan.totalSets} 组 · 默认休息 ${plan.defaultRestSeconds}s",
-                color = GrayMuted,
-                fontSize = 9.sp,
-                modifier = Modifier.padding(top = 3.dp)
-            )
-            Spacer(Modifier.height(10.dp))
-            plan.exercises.forEach { exercise ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(exercise.name, color = Ink, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text(
-                        "${exercise.sets.size} 组 · " + (exercise.sets.firstOrNull()?.targetText() ?: ""),
-                        color = GrayText,
-                        fontSize = 9.sp
-                    )
-                }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Kicker("AI 生成结果")
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "共 ${batch.plans.size} 套 · ${totalDrafts} 个时段",
+                    color = GrayMuted,
+                    fontSize = 8.sp
+                )
+            }
+            if (batch.plans.size > 1) {
+                Text(
+                    "每套是独立计划，可单独取消；取消后不会保存该套。",
+                    color = GrayMuted,
+                    fontSize = 8.sp,
+                    modifier = Modifier.padding(top = 3.dp)
+                )
             }
         }
     }
 
-    Spacer(Modifier.height(10.dp))
-    if (drafts.isNotEmpty()) {
+    if (batch.warnings.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        WarningList(batch.warnings)
+    }
+
+    batch.plans.forEachIndexed { planIndex, result ->
+        val included = planIndex in planSelected
+        Spacer(Modifier.height(10.dp))
         CardBox(padding = 14) {
             Column {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Kicker("安排到周计划")
-                    Spacer(Modifier.weight(1f))
-                    Text("每周重复", color = GrayMuted, fontSize = 8.sp)
+                Row(
+                    Modifier.fillMaxWidth().clickable {
+                        planSelected = if (included) planSelected - planIndex else planSelected + planIndex
+                    },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CheckBox(checked = included)
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "${planIndex + 1}. ${result.plan.name}",
+                            color = if (included) Ink else GrayMuted,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "${result.plan.exercises.size} 个动作 · ${result.plan.totalSets} 组 · 默认休息 ${result.plan.defaultRestSeconds}s",
+                            color = GrayMuted,
+                            fontSize = 9.sp,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+                    Text(
+                        if (included) "保存" else "已取消",
+                        color = if (included) Blue else GrayMuted,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
+
+                Spacer(Modifier.height(8.dp))
+                result.plan.exercises.forEach { exercise ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            exercise.name,
+                            color = if (included) Ink else GrayMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "${exercise.sets.size} 组 · " + (exercise.sets.firstOrNull()?.targetText() ?: ""),
+                            color = GrayText,
+                            fontSize = 9.sp
+                        )
+                    }
+                }
+
                 Spacer(Modifier.height(6.dp))
-                drafts.forEachIndexed { index, draft ->
-                    val checked = index in selected
+                Text("周安排", color = GrayMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(3.dp))
+                if (result.drafts.isEmpty()) {
+                    Text("未安排，可保存后手动加时段", color = GrayMuted, fontSize = 9.sp)
+                }
+                result.drafts.forEachIndexed { setIndex, draft ->
+                    val checked = included && (planIndex to setIndex) in draftSelected
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(top = 6.dp)
-                            .clickable { selected = if (checked) selected - index else selected + index },
+                            .padding(top = 4.dp)
+                            .clickable(enabled = included) {
+                                draftSelected = if ((planIndex to setIndex) in draftSelected) {
+                                    draftSelected - (planIndex to setIndex)
+                                } else {
+                                    draftSelected + (planIndex to setIndex)
+                                }
+                            },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            Modifier
-                                .size(18.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (checked) Blue else Paper)
-                                .border(1.dp, if (checked) Blue else Color(0xFFCBD5E1), RoundedCornerShape(5.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (checked) Text("✓", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
+                        CheckBox(checked = checked)
                         Spacer(Modifier.width(8.dp))
                         Text(
                             ScheduleRules.dayLabel(draft.dayOfWeek) + "  " + draftText(draft),
-                            color = Ink,
+                            color = if (included) Ink else GrayMuted,
                             fontSize = 10.sp
                         )
                     }
                 }
-                if (warnings.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    warnings.forEach { warning ->
+
+                if (result.warnings.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    result.warnings.forEach { warning ->
                         Text(
                             warning,
                             color = Amber,
@@ -364,32 +491,72 @@ private fun PlanPreview(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(AmberPale)
                                 .border(1.dp, AmberLine, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(3.dp))
                     }
                 }
-                Text("取消勾选可只保存计划", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.padding(top = 8.dp))
             }
-        }
-    } else {
-        Spacer(Modifier.height(10.dp))
-        CardBox(padding = 12) {
-            Text("AI 没有给出周安排，你可以只保存计划，之后手动加时段。", color = GrayMuted, fontSize = 9.sp)
         }
     }
 
     Spacer(Modifier.height(14.dp))
-    val chosen = drafts.filterIndexed { index, _ -> index in selected }
+    val planCount = chosenPlans.size
+    val draftCount = chosenDrafts.size
     PrimaryButton(
-        if (chosen.isEmpty()) "仅保存计划" else "保存计划并安排（${chosen.size} 个时段）",
-        background = Blue
+        when {
+            planCount == 0 -> "请至少选择一套计划"
+            draftCount == 0 -> "仅保存 $planCount 个计划"
+            else -> "保存 $planCount 个计划并安排 $draftCount 个时段"
+        },
+        background = if (planCount == 0) GrayMuted else Blue
     ) {
-        engine.savePlanAndSchedule(plan, chosen)
-        onSaved(plan, chosen.size)
+        if (planCount > 0) {
+            engine.savePlansAndSchedules(
+                plans = chosenPlans.map { it.plan },
+                draftsPerPlan = batch.plans.mapIndexedNotNull { index, result ->
+                    if (index in planSelected) {
+                        result.drafts.filterIndexed { setIndex, _ -> (index to setIndex) in draftSelected }
+                    } else {
+                        null
+                    }
+                }
+            )
+            onSaved(chosenPlans.first().plan, draftCount)
+        }
     }
     Spacer(Modifier.height(8.dp))
     SecondaryButton(if (working) "生成中…" else "重新生成", Modifier.fillMaxWidth(), onRegenerate)
+}
+
+@Composable
+private fun CheckBox(checked: Boolean) {
+    Box(
+        Modifier
+            .size(18.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(if (checked) Blue else Paper)
+            .border(1.dp, if (checked) Blue else Color(0xFFCBD5E1), RoundedCornerShape(5.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (checked) Text("✓", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun WarningList(warnings: List<String>) {
+    CardBox(padding = 10) {
+        Column {
+            warnings.forEach { warning ->
+                Text(
+                    warning,
+                    color = Amber,
+                    fontSize = 8.sp,
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+            }
+        }
+    }
 }
 
 private fun draftText(draft: ScheduleDraft): String = when {
@@ -575,13 +742,17 @@ private fun ChatSection(engine: Engine, aiState: AiUiState) {
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = input,
-                onValueChange = { input = it.take(300) },
-                minLines = 2,
-                placeholder = { Text("说说你的问题…", fontSize = 10.sp) },
+                onValueChange = { input = it.take(2000) },
+                minLines = 3,
+                maxLines = 8,
+                placeholder = { Text("说说你的问题…（最多 2000 字）", fontSize = 10.sp) },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp)
             )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Text("${input.length}/2000", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.padding(top = 3.dp))
+            }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (aiState is AiUiState.Working) {

@@ -590,10 +590,10 @@ private fun BandLinkIndicator(s: UiState, compact: Boolean = false, onClick: () 
     }
     val subtitle = when {
         connected && s.hr > 0 -> "${s.hr} BPM"
-        connected -> s.node?.name?.ifBlank { "心率广播" } ?: "心率广播"
+        connected -> "心率广播"
         busy -> "请保持手环靠近手机"
         failed -> "点击重试"
-        else -> s.node?.name?.ifBlank { "小米手环 9" } ?: "小米手环 9"
+        else -> "小米手环 9"
     }
     Row(
         Modifier
@@ -2147,7 +2147,8 @@ private fun PlanEditorScreen(plan: Plan, onBack: () -> Unit, onSave: (Plan) -> U
 }
 
 @Composable
-private fun ExerciseEditorCard(exercise: PlanExercise, onChange: (PlanExercise) -> Unit, onRemove: () -> Unit) {    CardBox(padding = 13) {
+private fun ExerciseEditorCard(exercise: PlanExercise, onChange: (PlanExercise) -> Unit, onRemove: () -> Unit) {
+    CardBox(padding = 13) {
         Column {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(exercise.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -2155,7 +2156,8 @@ private fun ExerciseEditorCard(exercise: PlanExercise, onChange: (PlanExercise) 
                 Text("删除", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.clickable { onRemove() })
             }
             exercise.sets.forEachIndexed { setIndex, set ->
-                key(exercise.exerciseId, setIndex, set) {
+                // 只按"动作 + 组序号"做 key：不能用 set 本身，否则每次输入都会重建这一行、导致输入法收起
+                key(exercise.exerciseId, setIndex) {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2420,9 +2422,12 @@ private fun SessionTimelineChart(session: Session, modifier: Modifier = Modifier
             .sortedBy { group -> group.first().startMs }
     }
     val hm = remember { java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.of("Asia/Shanghai")) }
-    val start = session.startedAtMs
-    val end = session.endedAtMs ?: (session.hr.lastOrNull()?.tMs ?: start + 1)
-    val span = (end - start).coerceAtLeast(1L)
+    // 心率采样可能早于 startedAtMs（开始计划后、开始本组前已在采样），时间轴要覆盖采样范围
+    val range = remember(session) {
+        ChartMath.chartRange(session.startedAtMs, session.endedAtMs, session.hr)
+    }
+    val chartStart = range.first
+    val chartEnd = range.second
 
     Column(modifier) {
         Canvas(Modifier.fillMaxWidth().weight(1f)) {
@@ -2432,8 +2437,8 @@ private fun SessionTimelineChart(session: Session, modifier: Modifier = Modifier
             val bottom = size.height - 38.dp.toPx()
             val minBpm = 60f
             val maxBpm = maxOf(180, session.peakHr + 10).toFloat()
-            fun xAt(t: Long): Float = left + ((t - start).toFloat() / span) * (right - left)
-            fun yAt(bpm: Number): Float = bottom - ((bpm.toFloat() - minBpm) / (maxBpm - minBpm)) * (bottom - top)
+            fun xAt(t: Long): Float = left + ChartMath.xFraction(t, chartStart, chartEnd) * (right - left)
+            fun yAt(bpm: Number): Float = bottom - ChartMath.yFraction(bpm.toFloat(), minBpm, maxBpm) * (bottom - top)
 
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 typeface = Typeface.DEFAULT
@@ -2476,8 +2481,8 @@ private fun SessionTimelineChart(session: Session, modifier: Modifier = Modifier
 
             // x-axis time labels
             drawLine(Color(0xFFCBD5E1), Offset(left, bottom), Offset(right, bottom), 1.dp.toPx())
-            text(hm.format(java.time.Instant.ofEpochMilli(start)), left, bottom + 12.dp.toPx(), GrayMuted, 7f, Paint.Align.LEFT)
-            text(hm.format(java.time.Instant.ofEpochMilli(end)), right, bottom + 12.dp.toPx(), GrayMuted, 7f, Paint.Align.RIGHT)
+            text(hm.format(java.time.Instant.ofEpochMilli(chartStart)), left, bottom + 12.dp.toPx(), GrayMuted, 7f, Paint.Align.LEFT)
+            text(hm.format(java.time.Instant.ofEpochMilli(chartEnd)), right, bottom + 12.dp.toPx(), GrayMuted, 7f, Paint.Align.RIGHT)
 
             // HR curve
             if (session.hr.size >= 2) {
@@ -2629,6 +2634,7 @@ private fun SettingsScreen(
     onOpenAiSettings: () -> Unit
 ) {
     var confirmClear by remember { mutableStateOf(false) }
+    var showFeedbackFallback by remember { mutableStateOf(false) }
     var showUpdateSource by remember { mutableStateOf(false) }
     var sourceDraft by remember { mutableStateOf("") }
     val updateManager = remember { UpdateManager.get() }
@@ -2756,7 +2762,7 @@ private fun SettingsScreen(
                 Text(
                     when {
                         !s.aiConfigured -> "未配置：填写 Base URL、模型和 API Key 后可用"
-                        !s.aiConsent -> "已配置 · 尚未授权读取数据"
+                        !s.aiConsent -> "已配置 · 尚未授权（推荐开启数据授权）"
                         else -> "已配置 · 已授权"
                     },
                     color = GrayMuted,
@@ -2932,10 +2938,65 @@ private fun SettingsScreen(
                     Text("版本", color = Ink, fontSize = 11.sp)
                     Text(BuildConfig.VERSION_NAME, color = GrayMuted, fontSize = 10.sp)
                 }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .clickable {
+                            val sent = runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:2261265323@qq.com")).apply {
+                                        putExtra(Intent.EXTRA_SUBJECT, "律动 v${BuildConfig.VERSION_NAME} 反馈")
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "版本：${BuildConfig.VERSION_NAME}\n" +
+                                                "机型：${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\n" +
+                                                "Android：${android.os.Build.VERSION.RELEASE}\n\n" +
+                                                "问题/建议：\n"
+                                        )
+                                    }
+                                )
+                            }.isSuccess
+                            if (!sent) showFeedbackFallback = true
+                        },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("反馈与建议", color = Ink, fontSize = 11.sp)
+                        Text("2261265323@qq.com", color = Blue, fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
+                    }
+                    Text("›", color = GrayMuted, fontSize = 14.sp)
+                }
             }
         }
 
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (showFeedbackFallback) {
+        AlertDialog(
+            onDismissRequest = { showFeedbackFallback = false },
+            title = { Text("反馈邮箱", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text("没有找到可用的邮件应用，可以复制邮箱后手动发送。", color = GrayText, fontSize = 10.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text("2261265323@qq.com", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("反馈邮箱", "2261265323@qq.com"))
+                    showFeedbackFallback = false
+                }) { Text("复制邮箱", color = Blue) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFeedbackFallback = false }) { Text("关闭", color = GrayText) }
+            },
+            containerColor = Paper
+        )
     }
 
     if (showUpdateSource) {

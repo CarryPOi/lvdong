@@ -1,4 +1,4 @@
-﻿import java.util.Properties
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -21,8 +21,8 @@ android {
         applicationId = "com.lvdong.fit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.9.0"
+        versionCode = 11
+        versionName = "1.9.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         buildConfigField(
@@ -83,9 +83,6 @@ android {
 }
 
 dependencies {
-    // 灏忕背绌挎埓绗笁鏂?APP 鑳藉姏寮€鏀?SDK锛堝畼鏂?interconnect demo 鍐呴檮锛?
-    implementation(files("libs/xms-wearable-lib_1.4_release.aar"))
-
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")

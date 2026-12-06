@@ -2,20 +2,22 @@
 
 ## 版本
 
-- 版本号：`1.9.0`（手机端，versionCode 10）
+- 版本号：`1.9.1`（手机端，versionCode 11）
 - 基线 tag：`v1.0.0-baseline`
 - 仓库：https://github.com/CarryPOi/lvdong
 - 基线 commit：见 `git log --oneline -1`
 
-## 产物哈希（2026-12-06）
+## 产物哈希（2026-12-07）
 
 | 文件 | SHA-256 |
 |---|---|
-| `dist/lvdong-phone.apk` | `43130859122AC748A7012ED793600F7DAEAA19828CE6545755C9BD1BF61FC78A` |
-| GitHub Release `lvdong-1.9.0.apk` | `B4F0044308EB35386230096E428AA468111A97448133DC5C523D1B98ED1389FE` |
+| `dist/lvdong-phone.apk` | `6080798FC69128905DF227584C490CB498C344FDB26621A2B06F928BFA5D4C6B` |
+| GitHub Release `lvdong-1.9.1.apk` | 由 CI 构建，见 Release 页面与 `update.json` |
 | `dist/com.lvdong.fit.rpk` | `32DE8CC36F63F6713A6EE2949BEC0B2F8A8AFE02AEA48187302E49BCC744BB38` |
-| `phone-app/app/libs/xms-wearable-lib_1.4_release.aar` | `9C40FD1C5409BB948523D503AF71E2978AE522C35636AFE7D64F474C0F6BC195` |
 
+> v1.9.1 修复：AI 支持多套独立计划并分别排期；移除已废弃的小米穿戴 SDK / 手环快应用通道与「下发手环失败」提示；
+> 修复计划编辑器输入数字时输入法被收起（`key()` 误用）；AI 数据授权加「推荐开启」；修复历史详情心率线越出坐标轴；
+> AI 聊天输入上限 300 → 2000 字；关于页新增 QQ 邮箱反馈入口。
 > v1.9.0 新增：AI 教练（生成计划并自动排期 / 训练分析 / 数据建议 / 问答）、数据页（档案·体重曲线·围度·容量·PR·周目标）、
 > 历史页总览重做（周仪表盘 + 12 周热力图 + 按月分组）、组间休息 10–600 秒自定义、周计划时段开始/结束可留空、训练中记录实际次数与重量。
 > 本机 APK 与 CI APK 的哈希不同（构建环境不同），版本号与签名一致。
@@ -23,7 +25,7 @@
 > v1.7.0 新增：首页今日训练计划、周计划多时段、首组开始计时、休息自动结束+震动、训练成果页、历史全程动作色段图、通知栏新图标。
 > v1.5.0 起手机端支持应用内在线升级：默认读取 GitHub Releases 的 `latest/download/update.json`，
 > 下载后校验 SHA-256、包名、versionCode 与签名证书，再调起系统安装器。
-> 已发布：https://github.com/CarryPOi/lvdong/releases/tag/v1.9.0
+> 已发布：https://github.com/CarryPOi/lvdong/releases/tag/v1.9.1
 > 发布流程见 [release.md](release.md)。
 
 
@@ -36,8 +38,9 @@
 ## 公开仓库不包含
 
 - `watch-app/sign/`、`phone-app/keystore/`、`phone-app/keystore.properties`（签名材料）
-- `phone-app/app/libs/*.aar`（小米穿戴 SDK，按下面的脚本获取）
 - `dist/`、`*.apk`、`*.rpk`、官方 interconnect demo、`node_modules/`、构建产物
+
+> v1.9.1 起手机端已移除小米穿戴 SDK（AAR）与手环快应用通道，构建不再需要额外下载 AAR。
 
 ## 签名密钥备份
 
@@ -57,16 +60,12 @@ powershell -File tools/restore-secrets.ps1 `
 ## 从源码重建
 
 ```powershell
-# 1) 取回小米 SDK AAR（校验 SHA-256）
-powershell -File tools/fetch-wearable-sdk.ps1
-
-# 2) 恢复签名（或运行 tools/gen-signing.ps1 重新生成，签名会变）
+# 1) 恢复签名（或运行 tools/gen-signing.ps1 重新生成，签名会变）
 powershell -File tools/restore-secrets.ps1 `
   -BackupPath "$env:USERPROFILE\Desktop\lvdong-secrets-20261206.bin" -Force
 
-# 3) 构建
+# 2) 构建手机端（不再需要小米穿戴 AAR）
 cd phone-app;  .\gradlew.bat :app:assembleDebug
-cd watch-app;  npm install; npx aiot release
 ```
 
-> 重新生成签名后，已安装的 APK 与 rpk 必须两端重装，否则 interconnect 报「签名不正确」。
+> `watch-app/` 是 v1.1–v1.3 的旧快应用，v1.9.1 起手机端已不再与它通信，仅作历史保留。

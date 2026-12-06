@@ -1,4 +1,4 @@
-package com.lvdong.fit.core
+﻿package com.lvdong.fit.core
 
 /** 训练动作（可增删，默认内置一套力量训练动作）。 */
 data class Exercise(val id: String, val name: String) {
@@ -234,5 +234,3 @@ data class SessionSummary(
     val restMs: Long = 0,
     val planSets: Int = 0
 )
-
-data class WatchNode(val id: String, val name: String)

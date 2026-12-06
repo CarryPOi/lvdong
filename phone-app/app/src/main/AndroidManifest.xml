@@ -35,11 +35,6 @@
         android:name="android.hardware.bluetooth_le"
         android:required="true" />
 
-    <queries>
-        <package android:name="com.xiaomi.wearable" />
-        <package android:name="com.mi.health" />
-    </queries>
-
     <application
         android:name=".LvdongApp"
         android:allowBackup="true"

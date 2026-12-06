@@ -35,9 +35,11 @@ object CoachPrompt {
         val days = if (input.days.isEmpty()) "未指定，请你按目标安排 2–5 天（优先隔天）"
         else input.days.sorted().joinToString("、") { "${it}" } + "（1=周一 … 7=周日）"
         val time = input.startTime?.takeIf { it.isNotBlank() } ?: "未指定"
+        val count = input.planCount.coerceIn(1, 6)
         return buildString {
             appendLine("请为我制定训练计划并排期。")
             appendLine("目标：${input.goal}")
+            appendLine("计划套数：$count 套（必须输出 $count 个互相独立的计划）")
             appendLine("每周训练日：$days")
             appendLine("偏好开始时间：$time")
             appendLine("单次时长：${input.durationMin} 分钟")
@@ -50,21 +52,29 @@ object CoachPrompt {
 
     private const val PLAN_INSTRUCTION = """# 任务：生成训练计划并排期（只输出 JSON）
 只输出一个 JSON 对象，不要任何解释文字，不要代码块围栏。结构：
-{"name":"","defaultRestSeconds":90,
- "exercises":[{"name":"","restSeconds":90,
-   "sets":[{"reps":8,"weightKg":60,"durationSec":0}]}],
- "weeklySchedule":[{"dayOfWeek":1,"start":"19:00","end":"20:00"}]}
+{"plans":[
+  {"name":"推日","defaultRestSeconds":90,
+   "exercises":[{"name":"卧推","restSeconds":90,
+     "sets":[{"reps":8,"weightKg":50,"durationSec":0}]}],
+   "weeklySchedule":[{"dayOfWeek":1,"start":"19:00","end":"20:00"}]},
+  {"name":"拉日","defaultRestSeconds":90,
+   "exercises":[{"name":"划船","restSeconds":90,"sets":[{"reps":10,"weightKg":40}]}],
+   "weeklySchedule":[{"dayOfWeek":3,"start":"19:00","end":"20:00"}]}
+]}
 
 规则：
+- 计划套数必须与用户要求一致（1–6 套）；用户没要多套时只输出 1 套
+- 每套计划互相独立：分化训练（推拉腿/上下肢）、不同目标、不同训练日都要拆成不同计划，
+  绝对不能把不同分化或不同目标的动作混进同一个计划
+- 每套计划 1–12 个动作、每个动作 1–10 组；每组 reps/weightKg/durationSec 至少一个非 0
 - 动作优先从 <user_data>.available_exercises 里选，不够再用通用动作名
-- 动作 1–12 个，每个 1–10 组；每组 reps/weightKg/durationSec 至少一个非 0
 - 自重动作 weightKg 填 0，力量动作填合理起始重量
 - 尊重用户限制（伤病、器械、时间），不要安排有明显禁忌的动作
-- weeklySchedule 必须覆盖用户指定的训练日；未指定时按目标选 2–5 天，优先隔天
+- weeklySchedule 放在各自计划里；必须覆盖用户指定的训练日，多套计划时把训练日
+  平均分配（每天最多一套），不要两套计划抢同一天同一时段
 - 避开 <user_data>.existing_schedule 中已有的时段
-- dayOfWeek 1=周一 … 7=周日；每天最多 1 个时段；时间用 HH:mm
-- 不确定时间时可以省略 start 与 end，只给 dayOfWeek（表示当天不限时间）
-- 不要出现重复星期
+- dayOfWeek 1=周一 … 7=周日；时间用 HH:mm；不确定时间时可省略 start/end 只给 dayOfWeek
+- 每套计划名字不同且能看出分化（如 推日 / 拉日 / 腿日）
 """
 
     private const val ANALYSIS_INSTRUCTION = """# 任务：分析一次训练

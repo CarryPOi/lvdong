@@ -89,15 +89,6 @@ jobs:
           keytool -list -keystore phone-app/keystore/lvdong.jks -storepass "$KEYSTORE_PASSWORD" | grep -i "$KEY_ALIAS"
           keytool -certreq -alias "$KEY_ALIAS" -keystore phone-app/keystore/lvdong.jks -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" >/dev/null
 
-      - name: Fetch wearable SDK
-        run: |
-          mkdir -p phone-app/app/libs
-          curl -L --fail --retry 3 --retry-delay 5 \
-            -o /tmp/interconnect-demo.zip \
-            "https://cdn.cnbj3-fusion.fds.api.mi-img.com/quickapp-vela/interconnect_dev_test_demo.zip"
-          unzip -j /tmp/interconnect-demo.zip "interconnect_dev_test_demo/libs/xms-wearable-lib_1.4_release.aar" -d phone-app/app/libs/
-          echo "9C40FD1C5409BB948523D503AF71E2978AE522C35636AFE7D64F474C0F6BC195  phone-app/app/libs/xms-wearable-lib_1.4_release.aar" | sha256sum -c -
-
       - name: Unit tests
         working-directory: phone-app
         run: |

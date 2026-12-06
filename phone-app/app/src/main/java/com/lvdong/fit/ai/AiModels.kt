@@ -19,7 +19,7 @@ data class AiConfig(
 
 data class ChatMessage(val role: String, val content: String)
 
-/** 建计划表单。 */
+/** 建计划表单。planCount：想要几套独立计划（1–6）。 */
 data class AiPlanInput(
     val goal: String = "增肌",
     val days: List<Int> = emptyList(),
@@ -28,6 +28,7 @@ data class AiPlanInput(
     val equipment: String = "健身房",
     val level: String = "中级",
     val note: String = "",
+    val planCount: Int = 1,
     val addToSchedule: Boolean = true
 )
 
@@ -38,12 +39,18 @@ data class AiPlanResult(
     val warnings: List<String> = emptyList()
 )
 
+/** 一次生成可能得到多套独立计划。 */
+data class AiPlanBatch(
+    val plans: List<AiPlanResult> = emptyList(),
+    val warnings: List<String> = emptyList()
+)
+
 /** AI 页可观察状态。 */
 sealed interface AiUiState {
     data object Idle : AiUiState
     data object Working : AiUiState
     data class Failed(val message: String) : AiUiState
-    data class PlanReady(val result: AiPlanResult) : AiUiState
+    data class PlanReady(val batch: AiPlanBatch) : AiUiState
     data class TextReady(val mode: AiMode, val text: String) : AiUiState
     data class TestResult(val ok: Boolean, val message: String) : AiUiState
 }

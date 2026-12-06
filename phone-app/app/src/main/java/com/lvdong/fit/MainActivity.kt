@@ -66,8 +66,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        Engine.get().refreshWearable()
-        startBridgeService()
+        startKeepAliveService()
         if (hasBlePermissions()) Engine.get().connectLastHr()
         UpdateManager.get().checkIfDue(Engine.get().state.value.sessionActive)
     }
@@ -84,10 +83,10 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 手环通道依赖本进程的 Binder 回调：应用一退到后台就被系统冻结的话，
-     * interconnect 会断。因此只要蓝牙权限齐了就常驻前台服务。
+     * 心率靠 BLE 广播回调，应用退到后台被冻结会断连；
+     * 因此只要蓝牙权限齐了就常驻前台服务，保证训练中心率不断。
      */
-    private fun startBridgeService() {
+    private fun startKeepAliveService() {
         val granted = hasBlePermissions()
         if (!granted) return
         runCatching { TrainingService.start(this) }
@@ -99,7 +98,7 @@ class MainActivity : ComponentActivity() {
         val launcher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
         ) {
-            startBridgeService()
+            startKeepAliveService()
             if (hasBlePermissions()) Engine.get().connectLastHr()
         }
 
@@ -117,7 +116,8 @@ class MainActivity : ComponentActivity() {
             }.filter {
                 ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
             }
-            if (wanted.isNotEmpty()) launcher.launch(wanted.toTypedArray()) else startBridgeService()
+            if (wanted.isNotEmpty()) launcher.launch(wanted.toTypedArray()) else startKeepAliveService()
         }
     }
 }
+

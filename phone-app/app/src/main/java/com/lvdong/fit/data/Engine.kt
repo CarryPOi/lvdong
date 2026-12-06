@@ -18,7 +18,6 @@ import com.lvdong.fit.core.HrParser
 import com.lvdong.fit.core.HrSample
 import com.lvdong.fit.core.Plan
 import com.lvdong.fit.core.PlanSet
-import com.lvdong.fit.core.Protocol
 import com.lvdong.fit.core.RestRecord
 import com.lvdong.fit.core.ScheduleDraft
 import com.lvdong.fit.core.ScheduleEntry
@@ -26,10 +25,8 @@ import com.lvdong.fit.core.ScheduleRules
 import com.lvdong.fit.core.Session
 import com.lvdong.fit.core.SessionSummary
 import com.lvdong.fit.core.SetRecord
-import com.lvdong.fit.core.WatchNode
 import com.lvdong.fit.core.Zone
 import com.lvdong.fit.service.TrainingService
-import com.lvdong.fit.wear.WearableBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,10 +78,6 @@ data class LiveUi(
 
 /** 手机端全部可观察状态。 */
 data class UiState(
-    val serviceConnected: Boolean = false,
-    val node: WatchNode? = null,
-    val wearAppInstalled: Boolean? = null,
-    val bridgeLog: String? = null,
     val bleState: BleState = BleState.Idle,
     val devices: List<BleDevice> = emptyList(),
     val hr: Int = 0,
@@ -294,16 +287,13 @@ class Engine private constructor(private val app: Application) {
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
-    private var bridge: WearableBridge? = null
     private var hrClient: HeartRateClient? = null
     private var live: LiveSession? = null
     private var started = false
     private val hrBuffer = ArrayDeque<Int>()
     private var lastSampleAt = 0L
-    private var lastHrSentAt = 0L
     private var tickCounter = 0
     private var toneGenerator: ToneGenerator? = null
-    private val seenCids = LinkedHashSet<String>()
 
     private val clockFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.of("Asia/Shanghai"))
@@ -315,40 +305,9 @@ class Engine private constructor(private val app: Application) {
             val list = store.loadAll()
             _state.update { it.copy(sessions = list) }
         }
-        startWearable()
         startBle()
         startTicker()
         refreshAiConfig()
-    }
-
-    private fun startWearable() {
-        val b = WearableBridge(app, object : WearableBridge.Listener {
-            override fun onServiceChanged(connected: Boolean) {
-                _state.update { it.copy(serviceConnected = connected) }
-            }
-
-            override fun onNode(node: WatchNode?) {
-                _state.update { it.copy(node = node) }
-                if (node != null) {
-                    bridge?.send(Protocol.exercises(settings.exercises))
-                    sendState()
-                }
-            }
-
-            override fun onWearAppInstalled(installed: Boolean?) {
-                _state.update { it.copy(wearAppInstalled = installed) }
-            }
-
-            override fun onMessage(text: String) {
-                handleWatch(text)
-            }
-
-            override fun onError(message: String) {
-                _state.update { it.copy(error = message) }
-            }
-        })
-        bridge = b
-        b.start()
     }
 
     private fun startBle() {
@@ -392,10 +351,6 @@ class Engine private constructor(private val app: Application) {
             )
         }
         val now = System.currentTimeMillis()
-        if (now - lastHrSentAt >= 900 && bridge?.currentNodeId() != null) {
-            lastHrSentAt = now
-            bridge?.send(Protocol.hr(smooth, now))
-        }
         synchronized(lock) {
             val l = live ?: return
             if (l.phase == LivePhase.PAUSED || l.phase == LivePhase.SUMMARY) return
@@ -484,7 +439,6 @@ class Engine private constructor(private val app: Application) {
             )
         }
         publishLive()
-        sendState()
     }
 
     fun startFree(exId: String? = null) {
@@ -515,7 +469,6 @@ class Engine private constructor(private val app: Application) {
             )
         }
         publishLive()
-        sendState()
     }
 
     /** 兼容旧入口：开始自由训练。 */
@@ -544,7 +497,6 @@ class Engine private constructor(private val app: Application) {
             l.ensureSegment(now)
         }
         publishLive()
-        sendState()
     }
 
     fun endSet() {
@@ -588,7 +540,6 @@ class Engine private constructor(private val app: Application) {
             l.setPausedTotal = 0L
         }
         publishLive()
-        sendState()
     }
 
     private fun restFor(l: LiveSession): Int {
@@ -635,7 +586,6 @@ class Engine private constructor(private val app: Application) {
             }
         }
         publishLive()
-        sendState()
     }
 
     fun skipSet() {
@@ -668,7 +618,6 @@ class Engine private constructor(private val app: Application) {
             }
             else -> {
                 publishLive()
-                sendState()
             }
         }
     }
@@ -687,7 +636,6 @@ class Engine private constructor(private val app: Application) {
             l.ensureSegment(now)
         }
         publishLive()
-        sendState()
     }
 
     fun switchExercise(id: String) = pickExercise(id)
@@ -723,7 +671,6 @@ class Engine private constructor(private val app: Application) {
             l.setStartedAt = 0L
         }
         publishLive()
-        sendState()
     }
 
     fun setPaused(paused: Boolean) {
@@ -733,7 +680,6 @@ class Engine private constructor(private val app: Application) {
             if (paused) l.pause(now) else l.resume(now)
         }
         publishLive()
-        sendState()
     }
 
     /** 本组实际次数（训练中手动修正）。 */
@@ -864,7 +810,6 @@ class Engine private constructor(private val app: Application) {
                 lastSummary = summary
             )
         }
-        bridge?.send(Protocol.summary(summary))
     }
 
     fun publishLive() {
@@ -925,98 +870,7 @@ class Engine private constructor(private val app: Application) {
         }
     }
 
-    // ---------------- 手环消息 ----------------
-
-    private fun handleWatch(text: String) {
-        val frame = Protocol.parseWatch(text) ?: return
-        val cid = frame.cid
-        if (cid != null) {
-            synchronized(seenCids) {
-                if (!seenCids.add(cid)) return
-                if (seenCids.size > 300) {
-                    val iter = seenCids.iterator()
-                    repeat(100) {
-                        if (iter.hasNext()) {
-                            iter.next()
-                            iter.remove()
-                        }
-                    }
-                }
-            }
-        }
-        when (frame.type) {
-            "hello" -> {
-                bridge?.send(Protocol.exercises(settings.exercises))
-                sendState()
-            }
-
-            "start" -> startFree(frame.exId)
-            "record" -> {
-                recordSet()
-                ack(cid)
-            }
-
-            "undo" -> {
-                undoSet()
-                ack(cid)
-            }
-
-            "pick" -> {
-                frame.exId?.let { pickExercise(it) }
-                ack(cid)
-            }
-
-            "pause" -> {
-                setPaused(true)
-                ack(cid)
-            }
-
-            "resume" -> {
-                setPaused(false)
-                ack(cid)
-            }
-
-            "end" -> endSession()
-            else -> _state.update { it.copy(bridgeLog = "未知手环指令：${frame.type}") }
-        }
-    }
-
-    private fun ack(cid: String?) {
-        if (cid == null) return
-        bridge?.send(Protocol.ack(cid, true))
-    }
-
-    fun sendState() {
-        val s = _state.value
-        val l = synchronized(lock) { live } ?: return
-        val now = System.currentTimeMillis()
-        val info = s.liveInfo
-        val json = Protocol.state(
-            hr = s.hr,
-            zone = s.zone,
-            exerciseId = l.exerciseId,
-            exerciseName = l.exerciseName,
-            setIndex = info?.setsDone ?: l.sets.size,
-            totalSets = info?.planSets ?: l.sets.size,
-            paused = l.phase == LivePhase.PAUSED,
-            elapsedMs = l.elapsed(now),
-            restLeftMs = l.restLeft(now),
-            exercises = l.order,
-            now = now,
-            connected = true
-        )
-        bridge?.send(json)
-    }
-
     // ---------------- 连接管理 ----------------
-
-    fun refreshWearable() {
-        bridge?.refreshNodes()
-    }
-
-    fun launchWearApp() {
-        bridge?.launchWearApp()
-    }
 
     fun startScan(broad: Boolean = false) {
         hrClient?.startScan(broad)
@@ -1055,7 +909,6 @@ class Engine private constructor(private val app: Application) {
                     notifyRestDone()
                 } else if (live != null) {
                     publishLive()
-                    sendState()
                 }
                 _state.update { it.copy(clock = clockFormatter.format(Instant.now())) }
             }
@@ -1131,7 +984,6 @@ class Engine private constructor(private val app: Application) {
     fun setExercises(list: List<Exercise>) {
         settings.exercises = list
         _state.update { it.copy(exercises = settings.exercises) }
-        bridge?.send(Protocol.exercises(settings.exercises))
     }
 
     fun deleteSession(id: String) {
@@ -1204,22 +1056,41 @@ class Engine private constructor(private val app: Application) {
         }
     }
 
-    /** 一次保存：新计划 + 勾选的周安排 + 设为当前计划。 */
-    fun savePlanAndSchedule(plan: Plan, drafts: List<ScheduleDraft>) {
-        savePlan(plan)
-        val entries = drafts
-            .filter { it.dayOfWeek in 1..7 }
-            .map {
-                ScheduleEntry(
-                    id = UUID.randomUUID().toString(),
-                    dayOfWeek = it.dayOfWeek,
-                    startMinute = it.startMinute,
-                    endMinute = it.endMinute,
-                    planId = plan.id
-                )
-            }
+    /** 一次保存：多套计划 + 各自的周安排 + 设为当前计划。 */
+    fun savePlansAndSchedules(plans: List<Plan>, draftsPerPlan: List<List<ScheduleDraft>>) {
+        if (plans.isEmpty()) return
+        plans.forEach { savePlan(it) }
+
+        val entries = mutableListOf<ScheduleEntry>()
+        plans.forEachIndexed { index, plan ->
+            draftsPerPlan.getOrNull(index).orEmpty()
+                .filter { it.dayOfWeek in 1..7 }
+                .forEach { draft ->
+                    entries.add(
+                        ScheduleEntry(
+                            id = UUID.randomUUID().toString(),
+                            dayOfWeek = draft.dayOfWeek,
+                            startMinute = draft.startMinute,
+                            endMinute = draft.endMinute,
+                            planId = plan.id
+                        )
+                    )
+                }
+        }
         if (entries.isNotEmpty()) saveSchedules(scheduleList + entries)
-        setActivePlan(plan.id)
+
+        // 当前计划优先选"今天有排期"的那套，否则第一套
+        val todayDow = java.time.LocalDate.now().dayOfWeek.value
+        val active = plans.firstOrNull { plan ->
+            val index = plans.indexOf(plan)
+            draftsPerPlan.getOrNull(index).orEmpty().any { it.dayOfWeek == todayDow }
+        } ?: plans.first()
+        setActivePlan(active.id)
+    }
+
+    /** 兼容单计划入口。 */
+    fun savePlanAndSchedule(plan: Plan, drafts: List<ScheduleDraft>) {
+        savePlansAndSchedules(listOf(plan), listOf(drafts))
     }
 
     /** 把 AI 分析结果写回训练记录。 */
@@ -1237,7 +1108,7 @@ class Engine private constructor(private val app: Application) {
     }
 
     fun clearError() {
-        _state.update { it.copy(error = null, bridgeLog = null) }
+        _state.update { it.copy(error = null) }
     }
 
     fun shutdown() {

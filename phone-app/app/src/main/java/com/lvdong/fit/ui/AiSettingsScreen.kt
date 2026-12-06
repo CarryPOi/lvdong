@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -202,11 +203,26 @@ internal fun AiSettingsScreen(engine: Engine, onBack: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         CardBox(padding = 14) {
             Column {
-                Text("数据授权", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("数据授权", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "推荐开启",
+                        color = Green,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(GreenPale)
+                            .border(1.dp, GreenLine, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
                 Text(
-                    "关闭后 AI 不会发送任何训练或身体数据，也不会发起请求。",
+                    "开启后 AI 才能结合你的训练、身体数据与周计划给出针对性建议；只发送摘要，可随时关闭。",
                     color = GrayMuted,
                     fontSize = 9.sp,
+                    lineHeight = 15.sp,
                     modifier = Modifier.padding(top = 4.dp)
                 )
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {

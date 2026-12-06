@@ -134,8 +134,8 @@ class AiRepository private constructor(private val app: Application) {
                 ChatMessage("system", CoachPrompt.system(app, AiMode.PLAN)),
                 ChatMessage("user", CoachPrompt.planUserMessage(input) + wrapData(userData))
             )
-            val text = client.chat(currentConfig(), messages, 0.2, 1200)
-            val result = AiPlanParser.parse(
+            val text = client.chat(currentConfig(), messages, 0.2, 1600)
+            val batch = AiPlanParser.parseBatch(
                 raw = text,
                 availableExercises = availableExercises,
                 allowedDays = input.days,
@@ -143,7 +143,7 @@ class AiRepository private constructor(private val app: Application) {
                 preferredStartMinute = ScheduleRules.parseClock(input.startTime),
                 existingSchedule = existingSchedule
             )
-            _state.value = AiUiState.PlanReady(result)
+            _state.value = AiUiState.PlanReady(batch)
         }
     }
 

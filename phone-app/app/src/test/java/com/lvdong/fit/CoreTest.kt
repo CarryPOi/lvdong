@@ -3,7 +3,6 @@ package com.lvdong.fit
 import com.lvdong.fit.core.Exercise
 import com.lvdong.fit.core.HrParser
 import com.lvdong.fit.core.HrSample
-import com.lvdong.fit.core.Protocol
 import com.lvdong.fit.core.Session
 import com.lvdong.fit.core.SetRecord
 import com.lvdong.fit.core.Zone
@@ -78,54 +77,6 @@ class ZoneTest {
         assertEquals(1, dist[Zone.Z1])
         assertEquals(2, dist[Zone.Z2])
         assertEquals(1, dist[Zone.Z5])
-    }
-}
-
-class ProtocolTest {
-
-    @Test
-    fun parsesWatchFrame() {
-        val frame = Protocol.parseWatch(
-            """{"v":1,"t":"record","cid":"c1","seq":7,"ts":123,"exId":"squat"}"""
-        )
-        assertNotNull(frame)
-        assertEquals("record", frame!!.type)
-        assertEquals("c1", frame.cid)
-        assertEquals("squat", frame.exId)
-    }
-
-    @Test
-    fun parsesWrappedStringFrame() {
-        val raw = "\"{\\\"v\\\":1,\\\"t\\\":\\\"hello\\\"}\""
-        assertEquals("hello", Protocol.parseWatch(raw)?.type)
-    }
-
-    @Test
-    fun ignoresGarbage() {
-        assertNull(Protocol.parseWatch("not json"))
-        assertNull(Protocol.parseWatch(""))
-    }
-
-    @Test
-    fun stateFrameContainsWatchFields() {
-        val json = Protocol.state(
-            hr = 128,
-            zone = Zone.Z2,
-            exerciseId = "squat",
-            exerciseName = "深蹲",
-            setIndex = 2,
-            totalSets = 2,
-            paused = false,
-            elapsedMs = 65_000,
-            restLeftMs = 12_000,
-            exercises = listOf(Exercise("squat", "深蹲")),
-            now = 1_700_000_000_000,
-            connected = true
-        )
-        assertTrue(json.contains("\"t\":\"state\""))
-        assertTrue(json.contains("\"hr\":128"))
-        assertTrue(json.contains("深蹲"))
-        assertTrue(json.contains("\"elapsedMs\":65000"))
     }
 }
 
