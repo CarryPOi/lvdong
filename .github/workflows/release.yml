@@ -54,7 +54,7 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYPASSWORD }}
         run: |
           test -n "$KEYSTORE_BASE64" || { echo "缺少 KEYSTORE_BASE64 secret"; exit 1; }
           mkdir -p phone-app/keystore
@@ -66,11 +66,28 @@ jobs:
           keyPassword=$KEY_PASSWORD
           EOF
 
-      - name: Test, lint and build
+      - name: Verify signing keystore
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYPASSWORD }}
+        run: |
+          keytool -list -keystore phone-app/keystore/lvdong.jks -storepass "$KEYSTORE_PASSWORD" | grep -i "$KEY_ALIAS"
+          keytool -certreq -alias "$KEY_ALIAS" -keystore phone-app/keystore/lvdong.jks -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" >/dev/null
+
+      - name: Unit tests
         working-directory: phone-app
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+          ./gradlew :app:testDebugUnitTest --stacktrace
+
+      - name: Lint
+        working-directory: phone-app
+        run: ./gradlew :app:lintDebug --stacktrace
+
+      - name: Assemble release
+        working-directory: phone-app
+        run: ./gradlew :app:assembleRelease --stacktrace
 
       - name: Build update manifest
         id: manifest
