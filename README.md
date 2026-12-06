@@ -105,6 +105,8 @@ v1.5.0 起：
 
 发布新版本见 [docs/release.md](docs/release.md)。
 
+> 推荐一次配置 GitHub Actions secrets（keystore + 密码），之后 `git tag` + `git push` 就自动构建、测试并发布 Release；不需要每次提供 token。
+
 > v1.7.0 已发布（APK + `update.json`），默认更新源可直接使用；后续版本按同一流程发布。
 
 ## 数据口径

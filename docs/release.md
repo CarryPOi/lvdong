@@ -12,7 +12,77 @@ v1.5.0 起，手机端支持应用内检查更新、下载 APK、校验签名并
 - 对外的 APK 必须用 `lvdong` keystore 的 **release** 签名（当前 debug/release 共用同一签名，但正式发布用 release）。
 - 换 keystore 后，旧版本无法在线升级，必须卸载重装；不要随意更换。
 
-## 二、构建发布包
+## 二、推荐：GitHub Actions 自动发布（不用每次贴 token）
+
+仓库已提供 [`.github/workflows/release.yml`](../.github/workflows/release.yml)：
+
+- 推送 `v*` tag 时自动构建；
+- 自动跑 `testDebugUnitTest`、`lintDebug`、`assembleRelease`；
+- 用仓库 secrets 里的 keystore 签名；
+- 自动生成 `update.json` 并创建 GitHub Release、上传 APK。
+
+### 1. 只配置一次 Secrets
+
+在 GitHub 仓库 **Settings → Secrets and variables → Actions → New repository secret** 添加：
+
+| Secret | 内容 |
+|---|---|
+| `KEYSTORE_BASE64` | `phone-app/keystore/lvdong.jks` 的 Base64 单行 |
+| `KEYSTORE_PASSWORD` | keystore 密码 |
+| `KEY_ALIAS` | `lvdong` |
+| `KEY_PASSWORD` | key 密码 |
+
+生成 Base64（在仓库根目录执行，**不要把输出贴到聊天/仓库**）：
+
+```powershell
+[Convert]::ToBase64String(
+  [IO.File]::ReadAllBytes("phone-app/keystore/lvdong.jks")
+) | Set-Clipboard
+```
+
+> keystore 和密码只存在 GitHub Secrets 中；workflow 运行结束后临时文件会被销毁。
+> 如果 keystore 密码含特殊字符，建议在 GitHub 里直接粘贴，不要写进脚本。
+
+### 2. 以后发布只做三件事
+
+```powershell
+# 1. 改 phone-app/app/build.gradle.kts：versionCode +1，versionName 改成新版本
+# 2. 提交
+git add -A
+git commit -m "release: v1.8.0"
+
+# 3. 打 tag 并推送；GitHub Actions 自动发布
+git tag v1.8.0
+git push origin main v1.8.0
+```
+
+大约几分钟后：
+
+- Actions 页面出现绿色对勾；
+- Releases 出现 `v1.8.0`、APK、`update.json`；
+- 手机端「软件更新」可检测到新版本。
+
+**不需要**再提供个人 token，也不会把 token 发给任何人。
+
+> workflow 会校验 tag 与 APK 的 `versionName` 一致；如果忘记改
+> `build.gradle.kts`，构建会失败而不是发错版本。首次添加 workflow 前已经存在的 tag
+> 不会自动补发，需要手动跑一次旧流程或重新打一个新 tag。
+
+### 3. 如果不想用 Actions
+
+安装 GitHub CLI 并登录一次，后续由本机 `gh` 使用系统凭据，也不需要每次贴 token：
+
+```powershell
+winget install --id GitHub.cli
+gh auth login
+```
+
+然后仍可用 `tools/publish-update.ps1`（当前脚本读 `GITHUB_TOKEN` 环境变量）或直接用
+`gh release create` 上传 APK 和 `update.json`。
+
+---
+
+## 三、手动构建发布包（本地）
 
 ```powershell
 cd phone-app
@@ -26,9 +96,9 @@ cd phone-app
 - `versionName` 正确。
 - 本机 `keystore.properties` 指向正式 keystore。
 
-## 三、生成清单并发布
+## 四、手动生成清单并发布
 
-设置一次性 GitHub Token（只需 `repo` 权限，不要写进仓库）：
+如果不用 Actions，设置一次性 GitHub Token（只需 `repo` 权限，不要写进仓库）：
 
 ```powershell
 $env:GITHUB_TOKEN = "<你的 token>"
@@ -56,7 +126,7 @@ pwsh -File tools/publish-update.ps1 `
 
 没有 token 时脚本只生成 `dist/update.json` 和 APK 副本，并打印手动上传步骤；也可以直接在 GitHub 网页创建 Release 上传这两个资产。
 
-## 四、清单格式
+## 五、清单格式
 
 ```json
 {
@@ -79,7 +149,7 @@ pwsh -File tools/publish-update.ps1 `
 - APK 必须 HTTPS；debug 本地测试允许 `http://10.0.2.2`。
 - App 会校验包名、versionCode、SHA-256 和 **APK 签名是否与已安装版本一致**；签名不一致会拒绝安装。
 
-## 五、默认源与国内镜像
+## 六、默认源与国内镜像
 
 默认清单：
 
@@ -99,14 +169,14 @@ GitHub 在国内可能不稳定。设置页「更新源」可填任意 HTTPS 清
 2. `apkUrl` 可匿名下载；
 3. 两者都是 HTTPS（debug 本地测试除外）。
 
-## 六、首次升级注意
+## 七、首次升级注意
 
 - **v1.4.0 没有更新器**：必须手动安装一次 v1.5.0；之后才能在线升级。
 - 升级走系统安装器，需要用户点「安装」；Android 侧载应用不支持静默安装。
 - 首次安装需要允许「安装未知应用」；可在系统设置里给「律动」授权。
 - 训练进行中不弹更新、不允许安装；结束训练后再更新。
 
-## 七、本地联调
+## 八、本地联调
 
 1. 安装当前版本（例如 v1.7.0）。
 2. 把新 APK 与 `update.json` 放到 `dist/`。

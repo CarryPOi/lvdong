@@ -1,0 +1,120 @@
+name: Release APK
+
+# 打 tag 即发布：比如 git tag v1.8.0 && git push origin v1.8.0
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Restore signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "缺少 KEYSTORE_BASE64 secret"; exit 1; }
+          mkdir -p phone-app/keystore
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > phone-app/keystore/lvdong.jks
+          cat > phone-app/keystore.properties <<EOF
+          storeFile=keystore/lvdong.jks
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+
+      - name: Test, lint and build
+        working-directory: phone-app
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+
+      - name: Build update manifest
+        id: manifest
+        working-directory: phone-app
+        run: |
+          set -e
+          TAG="${GITHUB_REF_NAME}"
+          APK="app/build/outputs/apk/release/app-release.apk"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)"
+          BADGING="$("$AAPT" dump badging "$APK" | head -1)"
+          VERSION_CODE="$(printf '%s' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
+          VERSION_NAME="$(printf '%s' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          if [ "v$VERSION_NAME" != "$TAG" ]; then
+            echo "tag $TAG 与 versionName $VERSION_NAME 不一致"
+            exit 1
+          fi
+          ASSET="lvdong-$VERSION_NAME.apk"
+          SIZE="$(stat -c%s "$APK")"
+          SHA="$(sha256sum "$APK" | cut -d' ' -f1)"
+          mkdir -p dist
+          cp "$APK" "dist/$ASSET"
+          python3 - "$VERSION_CODE" "$VERSION_NAME" "$ASSET" "$SIZE" "$SHA" "$TAG" <<'PY'
+          import json, os, sys
+          from datetime import datetime, timezone
+          code, name, asset, size, sha, tag = sys.argv[1:7]
+          manifest = {
+              "schema": 1,
+              "packageName": "com.lvdong.fit",
+              "versionCode": int(code),
+              "versionName": name,
+              "minSupportedVersionCode": 0,
+              "apkUrl": f"https://github.com/CarryPOi/lvdong/releases/download/{tag}/{asset}",
+              "sha256": sha,
+              "sizeBytes": int(size),
+              "publishedAt": datetime.now(timezone.utc).isoformat(),
+              "changelog": ["见 GitHub Release 说明"],
+              "mandatory": False,
+          }
+          with open("dist/update.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          PY
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.manifest.outputs.tag }}"
+          VERSION="${{ steps.manifest.outputs.version }}"
+          ASSET="${{ steps.manifest.outputs.asset }}"
+          APK="phone-app/dist/$ASSET"
+          MANIFEST="phone-app/dist/update.json"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" "$MANIFEST" --clobber
+          else
+            gh release create "$TAG" "$APK" "$MANIFEST" \
+              --title "律动 v$VERSION" \
+              --generate-notes
+          fi
