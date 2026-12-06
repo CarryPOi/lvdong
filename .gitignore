@@ -50,3 +50,6 @@ astrobox*.apk
 
 # 密钥备份
 *.bin
+
+# 本地设计稿与实机截图（体积大，不入库）
+docs/mockups/

@@ -91,12 +91,14 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
 import com.lvdong.fit.BuildConfig
+import com.lvdong.fit.ai.AiMode
 import com.lvdong.fit.ble.BleState
 import com.lvdong.fit.core.Exercise
 import com.lvdong.fit.core.Plan
 import com.lvdong.fit.core.PlanExercise
 import com.lvdong.fit.core.PlanSet
 import com.lvdong.fit.core.ScheduleEntry
+import com.lvdong.fit.core.ScheduleRules
 import com.lvdong.fit.core.Session
 import com.lvdong.fit.core.SessionSummary
 import com.lvdong.fit.core.SetRecord
@@ -104,6 +106,7 @@ import com.lvdong.fit.core.Zone
 import com.lvdong.fit.data.Engine
 import com.lvdong.fit.data.LivePhase
 import com.lvdong.fit.data.LiveUi
+import com.lvdong.fit.data.Stats
 import com.lvdong.fit.data.UiState
 import com.lvdong.fit.update.UpdateManager
 import com.lvdong.fit.update.UpdateManifest
@@ -117,34 +120,25 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-private val Ink = Color(0xFF0A0A0A)
-private val Paper = Color(0xFFFFFFFF)
-private val Soft = Color(0xFFF3F4F6)
-private val Line = Color(0xFFE5E7EB)
-private val Blue = Color(0xFF2563EB)
-private val BlueSoft = Color(0xFF93C5FD)
-private val BluePale = Color(0xFFDBEAFE)
-private val GrayText = Color(0xFF6B7280)
-private val GrayMuted = Color(0xFF9CA3AF)
-private val Red = Color(0xFFE11D48)
-private val RedSoft = Color(0xFFFECDD3)
-
 enum class MainTab(val num: String, val label: String) {
     TRAIN("00", "训练"),
     PLANS("01", "计划"),
-    HISTORY("02", "历史"),
-    SETTINGS("03", "设置")
+    BODY("02", "数据"),
+    HISTORY("03", "历史"),
+    SETTINGS("04", "设置")
 }
 
 @Composable
 fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
     val s by engine.state.collectAsStateWithLifecycle()
     var tab by remember { mutableStateOf(MainTab.TRAIN) }
-    var detail by remember { mutableStateOf<Session?>(null) }
+    var detailId by remember { mutableStateOf<String?>(null) }
     var editor by remember { mutableStateOf<Plan?>(null) }
     var scheduleEditor by remember { mutableStateOf(false) }
     var summaryOpen by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
+    var aiRequest by remember { mutableStateOf<AiRequest?>(null) }
+    var aiSettingsOpen by remember { mutableStateOf(false) }
     val updateManager = remember { UpdateManager.get() }
     val updateState by updateManager.state.collectAsStateWithLifecycle()
     var dismissedAvailable by remember { mutableStateOf(0) }
@@ -153,8 +147,10 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
         if (updateState is UpdateState.Available) dismissedReady = false
     }
 
+    val detailSession = detailId?.let { id -> s.sessions.firstOrNull { it.id == id } }
     val trainingFocus = s.sessionActive && s.liveInfo != null
-    val showBottom = detail == null && editor == null && !trainingFocus && !scheduleEditor && !(summaryOpen && s.lastSummary != null)
+    val showBottom = detailId == null && editor == null && !trainingFocus && !scheduleEditor &&
+        aiRequest == null && !aiSettingsOpen && !(summaryOpen && s.lastSummary != null)
     var confirmExit by remember { mutableStateOf(false) }
     var confirmEndTraining by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -169,10 +165,12 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
 
     BackHandler(enabled = true) {
         when {
+            aiSettingsOpen -> aiSettingsOpen = false
+            aiRequest != null -> aiRequest = null
             picker -> picker = false
             scheduleEditor -> scheduleEditor = false
             editor != null -> editor = null
-            detail != null -> detail = null
+            detailId != null -> detailId = null
             summaryOpen -> {
                 summaryOpen = false
                 engine.clearLastSummary()
@@ -184,13 +182,16 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
     }
 
     val route = when {
+        aiSettingsOpen -> "aiSettings"
+        aiRequest != null -> "ai"
         scheduleEditor -> "schedule"
         editor != null -> "editor"
-        detail != null -> "detail"
+        detailSession != null -> "detail"
         summaryOpen && s.lastSummary != null -> "summary"
         trainingFocus -> "training"
         tab == MainTab.TRAIN -> "home"
         tab == MainTab.PLANS -> "plans"
+        tab == MainTab.BODY -> "body"
         tab == MainTab.HISTORY -> "history"
         else -> "settings"
     }
@@ -219,6 +220,32 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
                 label = "screen"
             ) { current ->
                 when (current) {
+                    "aiSettings" -> AiSettingsScreen(
+                        engine = engine,
+                        onBack = {
+                            aiSettingsOpen = false
+                            engine.refreshAiConfig()
+                        }
+                    )
+
+                    "ai" -> {
+                        val request = aiRequest
+                        if (request != null) {
+                            AiScreen(
+                                engine = engine,
+                                request = request,
+                                onBack = { aiRequest = null },
+                                onOpenSettings = { aiSettingsOpen = true },
+                                onSaved = { _, scheduleCount ->
+                                    aiRequest = null
+                                    if (scheduleCount > 0) scheduleEditor = true else tab = MainTab.PLANS
+                                }
+                            )
+                        } else {
+                            Spacer(Modifier.fillMaxSize())
+                        }
+                    }
+
                     "schedule" -> ScheduleScreen(
                         s = s,
                         engine = engine,
@@ -243,16 +270,17 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
                     }
 
                     "detail" -> {
-                        val viewing = detail
+                        val viewing = detailSession
                         if (viewing != null) {
                             DetailScreen(
                                 session = viewing,
-                                onBack = { detail = null },
+                                onBack = { detailId = null },
                                 onExport = { onExportCsv("律动-${formatTime(it.startedAtMs)}.csv", engine.sessionCsv(it)) },
                                 onDelete = {
                                     engine.deleteSession(it.id)
-                                    detail = null
-                                }
+                                    detailId = null
+                                },
+                                onAnalyze = { aiRequest = AiRequest(AiMode.ANALYSIS, viewing.id) }
                             )
                         } else {
                             Spacer(Modifier.fillMaxSize())
@@ -269,7 +297,10 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
                                     val target = s.sessions.firstOrNull { it.id == summary.sessionId }
                                     summaryOpen = false
                                     engine.clearLastSummary()
-                                    if (target != null) detail = target else tab = MainTab.HISTORY
+                                    if (target != null) detailId = target.id else tab = MainTab.HISTORY
+                                },
+                                onAnalyze = {
+                                    aiRequest = AiRequest(AiMode.ANALYSIS, summary.sessionId)
                                 },
                                 onDone = {
                                     summaryOpen = false
@@ -294,34 +325,48 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
                         onStartFree = { engine.startFree() },
                         onOpenPlans = { tab = MainTab.PLANS },
                         onOpenSchedule = { scheduleEditor = true },
-                        onEditPlan = { editor = it }
+                        onEditPlan = { editor = it },
+                        onOpenAi = { aiRequest = AiRequest(AiMode.CHAT) }
                     )
 
                     "plans" -> PlansScreen(
                         s = s,
                         engine = engine,
                         onEdit = { editor = it },
-                        onNew = { editor = newPlan() }
+                        onNew = { editor = newPlan() },
+                        onAiPlan = { aiRequest = AiRequest(AiMode.PLAN) }
+                    )
+
+                    "body" -> BodyScreen(
+                        s = s,
+                        engine = engine,
+                        onOpenAi = { aiRequest = AiRequest(AiMode.ADVICE) },
+                        onOpenAiSettings = { aiSettingsOpen = true },
+                        onExport = { onExportCsv("律动-身体数据.csv", engine.bodyCsv()) }
                     )
 
                     "history" -> HistoryScreen(
                         sessions = s.sessions,
-                        onOpen = { detail = it },
-                        onExportAll = { onExportCsv("律动-全部训练.csv", engine.allSessionsCsv()) }
+                        weeklyTarget = s.bodyProfile.weeklyGoal,
+                        onOpen = { detailId = it.id },
+                        onExportAll = { onExportCsv("律动-全部训练.csv", engine.allSessionsCsv()) },
+                        onStartFree = { engine.startFree() },
+                        onOpenBody = { tab = MainTab.BODY }
                     )
 
                     else -> SettingsScreen(
                         s = s,
                         engine = engine,
                         updateState = updateState,
-                        onExportAll = { onExportCsv("律动-全部训练.csv", engine.allSessionsCsv()) }
+                        onExportAll = { onExportCsv("律动-全部训练.csv", engine.allSessionsCsv()) },
+                        onOpenAiSettings = { aiSettingsOpen = true }
                     )
                 }
             }
         }
         if (showBottom) {
             BottomBar(tab) {
-                detail = null
+                detailId = null
                 editor = null
                 tab = it
             }
@@ -444,116 +489,18 @@ private fun newPlan(): Plan = Plan(
     exercises = emptyList()
 )
 
+/** 保存前净化休息时间：默认 10–600，动作 0 表示继承。 */
+private fun sanitizePlan(plan: Plan): Plan = plan.copy(
+    defaultRestSeconds = plan.defaultRestSeconds.coerceIn(10, 600),
+    exercises = plan.exercises.map { exercise ->
+        exercise.copy(
+            restSeconds = if (exercise.restSeconds <= 0) 0 else exercise.restSeconds.coerceIn(10, 600)
+        )
+    }
+)
+
 // ------------------------------------------------------------------ common
 
-@Composable
-private fun Kicker(text: String, blue: Boolean = false) {
-    Text(
-        text.uppercase(),
-        color = if (blue) Blue else GrayText,
-        fontSize = 9.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 1.5.sp
-    )
-}
-
-@Composable
-private fun CardBox(
-    modifier: Modifier = Modifier,
-    padding: Int = 16,
-    content: @Composable () -> Unit
-) {
-    val shape = RoundedCornerShape(22.dp)
-    Box(
-        modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Paper)
-            .border(1.dp, Line, shape)
-            .padding(padding.dp)
-    ) {
-        content()
-    }
-}
-
-@Composable
-private fun PrimaryButton(
-    text: String,
-    modifier: Modifier = Modifier,
-    background: Color = Ink,
-    height: Dp = 52.dp,
-    onClick: () -> Unit
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = tween(100),
-        label = "primaryPress"
-    )
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(height)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(height / 2))
-            .background(background)
-            .clickable(interactionSource = interaction, indication = null) { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
-    }
-}
-
-@Composable
-private fun SecondaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(24.dp)
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .clip(shape)
-            .background(Paper)
-            .border(1.dp, Line, shape)
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        Text(text, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun SmallButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    Box(
-        modifier
-            .height(36.dp)
-            .clip(shape)
-            .background(Paper)
-            .border(1.dp, Line, shape)
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(text, color = GrayText, fontSize = 11.sp)
-    }
-}
-
-@Composable
-private fun TextLink(text: String, color: Color = Blue, onClick: () -> Unit) {
-    Text(
-        text,
-        color = color,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Medium,
-        modifier = Modifier.clickable { onClick() }
-    )
-}
-
-@Composable
-private fun Divider() {
-    Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
-}
 
 @Composable
 private fun BottomBar(current: MainTab, onSelect: (MainTab) -> Unit) {
@@ -689,17 +636,21 @@ private fun HomeScreen(
     onStartFree: () -> Unit,
     onOpenPlans: () -> Unit,
     onOpenSchedule: () -> Unit,
-    onEditPlan: (Plan) -> Unit
+    onEditPlan: (Plan) -> Unit,
+    onOpenAi: () -> Unit
 ) {
     val scroll = rememberScrollState()
-    val week = remember(s.sessions) { weekStats(s.sessions) }
+    val week = remember(s.sessions, s.bodyProfile.weeklyGoal) {
+        Stats.weekStats(s.sessions, target = s.bodyProfile.weeklyGoal)
+    }
     val today = LocalDate.now()
     val todayDow = today.dayOfWeek.value
     val minuteOfDay = LocalTime.now().let { it.hour * 60 + it.minute }
-    val todaySlots = s.schedules.filter { it.dayOfWeek == todayDow }.sortedBy { it.startMinute }
-    val activeSlot = todaySlots.firstOrNull { minuteOfDay >= it.startMinute && minuteOfDay < it.endMinute }
-    val nextSlot = todaySlots.firstOrNull { it.startMinute >= minuteOfDay }
-    val chosenSlot = activeSlot ?: nextSlot ?: todaySlots.firstOrNull()
+    val todaySlots = s.schedules.filter { it.dayOfWeek == todayDow }.sortedBy { it.sortKey }
+    val activeSlot = todaySlots.firstOrNull { it.isActiveAt(minuteOfDay) }
+    val nextSlot = todaySlots.firstOrNull { it.startMinute != null && it.startMinute >= minuteOfDay }
+    val anyTimeSlot = todaySlots.firstOrNull { it.startMinute == null && it.endMinute == null }
+    val chosenSlot = activeSlot ?: nextSlot ?: anyTimeSlot ?: todaySlots.firstOrNull()
     val scheduledPlan = chosenSlot?.let { slot -> s.plans.firstOrNull { it.id == slot.planId } }
     val plan = scheduledPlan ?: s.plans.firstOrNull { it.id == s.activePlanId } ?: s.plans.firstOrNull()
     val planSets = plan?.totalSets ?: 0
@@ -723,6 +674,8 @@ private fun HomeScreen(
             Spacer(Modifier.width(8.dp))
             Text("LVDONG // TRAINING", color = GrayMuted, fontSize = 8.sp, letterSpacing = 1.4.sp)
             Spacer(Modifier.weight(1f))
+            TextLink("AI 教练", Blue) { onOpenAi() }
+            Spacer(Modifier.width(12.dp))
             Text(s.clock, color = GrayMuted, fontSize = 10.sp, letterSpacing = 0.6.sp)
         }
 
@@ -775,6 +728,7 @@ private fun HomeScreen(
                         when {
                             activeSlot != null -> "进行中"
                             nextSlot != null -> "下一个时段"
+                            chosenSlot != null && chosenSlot.startMinute == null && chosenSlot.endMinute == null -> "不限时间"
                             chosenSlot != null -> "今日安排"
                             else -> "今日未安排"
                         },
@@ -942,24 +896,6 @@ private fun HomeStat(label: String, value: String, unit: String = "") {
     }
 }
 
-private data class WeekStat(val count: Int, val totalText: String, val avgHr: Int, val values: List<Long>)
-
-private fun weekStats(sessions: List<Session>): WeekStat {
-    val now = System.currentTimeMillis()
-    val week = sessions.filter { it.startedAtMs >= now - 7L * 24 * 3600 * 1000 }
-    val total = week.sumOf { it.elapsedMs }
-    val avg = if (week.isEmpty()) 0 else week.sumOf { it.avgHr } / week.size
-    val zone = ZoneId.of("Asia/Shanghai")
-    val today = LocalDate.now(zone)
-    val values = (6 downTo 0).map { offset ->
-        val date = today.minusDays(offset.toLong())
-        week.filter {
-            Instant.ofEpochMilli(it.startedAtMs).atZone(zone).toLocalDate() == date
-        }.sumOf { it.elapsedMs }
-    }
-    return WeekStat(week.size, formatShortDuration(total), avg, values)
-}
-
 @Composable
 private fun WeekSparkline(values: List<Long>, modifier: Modifier) {
     Canvas(modifier) {
@@ -999,6 +935,7 @@ private fun SummaryScreen(
     summary: SessionSummary,
     session: Session?,
     onDetail: () -> Unit,
+    onAnalyze: () -> Unit,
     onDone: () -> Unit
 ) {
     val scroll = rememberScrollState()
@@ -1046,6 +983,22 @@ private fun SummaryScreen(
             SummaryStat("完成组数", "${summary.sets} / ${summary.planSets.coerceAtLeast(summary.sets)} 组", Modifier.weight(1f))
             SummaryStat("动作", "${summary.exerciseCount} 个", Modifier.weight(1f))
         }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SummaryStat(
+                "总容量",
+                session?.takeIf { it.hasWeightData }?.let { "${it.totalVolumeKg.toInt()} kg" } ?: "—",
+                Modifier.weight(1f)
+            )
+            SummaryStat(
+                "最高 1RM 估算",
+                session?.let { s ->
+                    val best = s.sets.maxOfOrNull { Session.estimate1Rm(s.effectiveWeightKg(it), it.reps) } ?: 0.0
+                    if (best > 0) "${best.toInt()} kg" else "—"
+                } ?: "—",
+                Modifier.weight(1f)
+            )
+        }
 
         if (session != null && session.hr.size >= 2) {
             Spacer(Modifier.height(12.dp))
@@ -1086,6 +1039,8 @@ private fun SummaryScreen(
         }
 
         Spacer(Modifier.height(18.dp))
+        SecondaryButton("让 AI 分析这次训练 →", Modifier.fillMaxWidth(), onAnalyze)
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SecondaryButton("查看详情", Modifier.weight(1f), onDetail)
             PrimaryButton("完成", Modifier.weight(1f)) { onDone() }
@@ -1148,7 +1103,16 @@ private fun TrainingScreen(
                 Spacer(Modifier.width(7.dp))
                 Text("休息结束 · 开始下一组", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
-                Text("手机已震动", color = Color(0xFFD1D5DB), fontSize = 8.sp)
+                Text(
+                    when {
+                        s.restVibrate && s.restSound -> "已震动并提示"
+                        s.restSound -> "已提示"
+                        s.restVibrate -> "手机已震动"
+                        else -> "休息结束"
+                    },
+                    color = Color(0xFFD1D5DB),
+                    fontSize = 8.sp
+                )
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -1240,6 +1204,41 @@ private fun TrainingScreen(
                     fontSize = 11.sp,
                     modifier = Modifier.padding(top = 3.dp)
                 )
+
+                if (info.phase != LivePhase.SUMMARY) {
+                    Spacer(Modifier.height(10.dp))
+                    if (info.phase == LivePhase.REST) {
+                        val reps = info.actualReps
+                        val weight = info.actualWeightKg
+                        Text(
+                            "上一组记录 " + if (reps > 0 || weight > 0.0) {
+                                "${reps} 次" + if (weight > 0.0) " × ${decimalText(weight)}kg" else ""
+                            } else "未填写",
+                            color = GrayMuted,
+                            fontSize = 9.sp
+                        )
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("本组记录", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.width(46.dp))
+                            NumberField(
+                                value = info.actualReps,
+                                onValue = { engine.setActualReps(it) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text("次", color = GrayMuted, fontSize = 8.sp)
+                            DecimalField(
+                                value = info.actualWeightKg,
+                                onValue = { engine.setActualWeight(it) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text("kg", color = GrayMuted, fontSize = 8.sp)
+                        }
+                    }
+                }
 
                 val total = info.planSets.coerceAtLeast(0)
                 if (total > 0) {
@@ -1589,11 +1588,11 @@ private fun ScheduleScreen(s: UiState, engine: Engine, onBack: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         Text("周计划", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
-        Text("每周重复 · 同一天可安排多个时间段", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 3.dp))
+        Text("每周重复 · 同一天可安排多个时段 · 时间可留空", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 3.dp))
         Spacer(Modifier.height(12.dp))
 
         for (day in 1..7) {
-            val entries = s.schedules.filter { it.dayOfWeek == day }.sortedBy { it.startMinute }
+            val entries = s.schedules.filter { it.dayOfWeek == day }.sortedBy { it.sortKey }
             if (day > 1) Spacer(Modifier.height(8.dp))
             CardBox(padding = 12) {
                 Column {
@@ -1696,10 +1695,10 @@ private fun ScheduleEditDialog(
 ) {
     var day by remember(initial?.id, initialDay) { mutableStateOf(initial?.dayOfWeek ?: initialDay) }
     var startText by remember(initial?.id) {
-        mutableStateOf(initial?.let { "%02d:%02d".format(it.startMinute / 60, it.startMinute % 60) } ?: "07:00")
+        mutableStateOf(initial?.startMinute?.let { ScheduleRules.clock(it) } ?: "")
     }
     var endText by remember(initial?.id) {
-        mutableStateOf(initial?.let { "%02d:%02d".format(it.endMinute / 60, it.endMinute % 60) } ?: "08:30")
+        mutableStateOf(initial?.endMinute?.let { ScheduleRules.clock(it) } ?: "")
     }
     var planId by remember(initial?.id) { mutableStateOf(initial?.planId ?: plans.firstOrNull()?.id ?: "") }
     var error by remember { mutableStateOf("") }
@@ -1708,7 +1707,7 @@ private fun ScheduleEditDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "添加训练时段" else "编辑训练时段", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
         text = {
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
                 Kicker("星期")
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1732,27 +1731,89 @@ private fun ScheduleEditDialog(
                         }
                     }
                 }
-                Spacer(Modifier.height(9.dp))
+
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = startText,
-                        onValueChange = { startText = it.take(5) },
-                        label = { Text("开始 HH:mm", fontSize = 9.sp) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp)
-                    )
-                    OutlinedTextField(
-                        value = endText,
-                        onValueChange = { endText = it.take(5) },
-                        label = { Text("结束 HH:mm", fontSize = 9.sp) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp)
-                    )
+                    Column(Modifier.weight(1f)) {
+                        OutlinedTextField(
+                            value = startText,
+                            onValueChange = { startText = it.take(5) },
+                            label = { Text("开始（可选）", fontSize = 9.sp) },
+                            placeholder = { Text("--:--", fontSize = 11.sp, color = GrayMuted) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+                        if (startText.isNotEmpty()) {
+                            Text(
+                                "清空",
+                                color = Blue,
+                                fontSize = 8.sp,
+                                modifier = Modifier
+                                    .clickable { startText = "" }
+                                    .padding(top = 3.dp, start = 2.dp)
+                            )
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        OutlinedTextField(
+                            value = endText,
+                            onValueChange = { endText = it.take(5) },
+                            label = { Text("结束（可选）", fontSize = 9.sp) },
+                            placeholder = { Text("--:--", fontSize = 11.sp, color = GrayMuted) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+                        if (endText.isNotEmpty()) {
+                            Text(
+                                "清空",
+                                color = Blue,
+                                fontSize = 8.sp,
+                                modifier = Modifier
+                                    .clickable { endText = "" }
+                                    .padding(top = 3.dp, start = 2.dp)
+                            )
+                        }
+                    }
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "留空表示当天不限时间；只填开始 = 从该时间起，只填结束 = 到该时间止。",
+                    color = GrayMuted,
+                    fontSize = 8.sp
+                )
+
+                Spacer(Modifier.height(8.dp))
+                Kicker("常用时间")
+                Spacer(Modifier.height(5.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("07:00", "08:30", "12:00", "18:00").forEach { time ->
+                        Box(
+                            Modifier
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Soft)
+                                .border(1.dp, Line, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    when {
+                                        startText.isBlank() -> startText = time
+                                        endText.isBlank() -> endText = time
+                                        else -> endText = time
+                                    }
+                                }
+                                .padding(horizontal = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(time, color = GrayText, fontSize = 9.sp)
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(9.dp))
                 Kicker("训练计划")
                 Spacer(Modifier.height(5.dp))
@@ -1781,11 +1842,12 @@ private fun ScheduleEditDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                val start = parseClock(startText)
-                val end = parseClock(endText)
+                val start = if (startText.isBlank()) null else ScheduleRules.parseClock(startText)
+                val end = if (endText.isBlank()) null else ScheduleRules.parseClock(endText)
                 when {
-                    start == null || end == null -> error = "时间格式应为 HH:mm"
-                    end <= start -> error = "结束时间必须晚于开始时间"
+                    startText.isNotBlank() && start == null -> error = "开始时间格式应为 HH:mm"
+                    endText.isNotBlank() && end == null -> error = "结束时间格式应为 HH:mm"
+                    start != null && end != null && end <= start -> error = "结束时间必须晚于开始时间"
                     planId.isBlank() -> error = "请选择训练计划"
                     else -> onSave(
                         ScheduleEntry(
@@ -1811,17 +1873,14 @@ private fun ScheduleEditDialog(
     )
 }
 
-private fun parseClock(text: String): Int? {
-    val parts = text.trim().split(":")
-    if (parts.size != 2) return null
-    val hour = parts[0].toIntOrNull() ?: return null
-    val minute = parts[1].toIntOrNull() ?: return null
-    if (hour !in 0..23 || minute !in 0..59) return null
-    return hour * 60 + minute
-}
-
 @Composable
-private fun PlansScreen(s: UiState, engine: Engine, onEdit: (Plan) -> Unit, onNew: () -> Unit) {
+private fun PlansScreen(
+    s: UiState,
+    engine: Engine,
+    onEdit: (Plan) -> Unit,
+    onNew: () -> Unit,
+    onAiPlan: () -> Unit
+) {
     val scroll = rememberScrollState()
     Column(
         Modifier
@@ -1836,6 +1895,8 @@ private fun PlansScreen(s: UiState, engine: Engine, onEdit: (Plan) -> Unit, onNe
                 Text("训练计划", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, modifier = Modifier.padding(top = 5.dp))
             }
             Spacer(Modifier.weight(1f))
+            TextLink("AI 制定", Blue) { onAiPlan() }
+            Spacer(Modifier.width(12.dp))
             TextLink("＋ 新建", Blue) { onNew() }
         }
 
@@ -1947,7 +2008,7 @@ private fun PlanEditorScreen(plan: Plan, onBack: () -> Unit, onSave: (Plan) -> U
                         draft.exercises.any { it.sets.isEmpty() } -> "每个动作至少 1 组"
                         else -> ""
                     }
-                    if (error.isEmpty()) onSave(draft)
+                    if (error.isEmpty()) onSave(sanitizePlan(draft))
                 }
             )
         }
@@ -1967,13 +2028,11 @@ private fun PlanEditorScreen(plan: Plan, onBack: () -> Unit, onSave: (Plan) -> U
         )
 
         Spacer(Modifier.height(14.dp))
-        Kicker("默认组间休息")
-        Spacer(Modifier.height(6.dp))
-        Segmented(
-            options = listOf(60, 90, 120, 180),
-            selected = draft.defaultRestSeconds,
-            label = { "${it}s" }
-        ) { draft = draft.copy(defaultRestSeconds = it) }
+        RestPicker(
+            label = "默认组间休息",
+            value = draft.defaultRestSeconds,
+            onChange = { draft = draft.copy(defaultRestSeconds = it.coerceIn(10, 600)) }
+        )
 
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -2088,8 +2147,7 @@ private fun PlanEditorScreen(plan: Plan, onBack: () -> Unit, onSave: (Plan) -> U
 }
 
 @Composable
-private fun ExerciseEditorCard(exercise: PlanExercise, onChange: (PlanExercise) -> Unit, onRemove: () -> Unit) {
-    CardBox(padding = 13) {
+private fun ExerciseEditorCard(exercise: PlanExercise, onChange: (PlanExercise) -> Unit, onRemove: () -> Unit) {    CardBox(padding = 13) {
         Column {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(exercise.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -2146,236 +2204,31 @@ private fun ExerciseEditorCard(exercise: PlanExercise, onChange: (PlanExercise) 
                     onChange(exercise.copy(sets = exercise.sets + PlanSet(reps = last?.reps ?: 8, weightKg = last?.weightKg ?: 0.0)))
                 }
             )
-            Spacer(Modifier.height(4.dp))
-            var restMenu by remember { mutableStateOf(false) }
-            Box {
-                Text(
-                    "动作休息 ${if (exercise.restSeconds > 0) "${exercise.restSeconds}s" else "继承默认"}",
-                    color = Blue,
-                    fontSize = 8.sp,
-                    modifier = Modifier
-                        .clickable { restMenu = true }
-                        .padding(vertical = 3.dp, horizontal = 2.dp)
-                )
-                DropdownMenu(expanded = restMenu, onDismissRequest = { restMenu = false }) {
-                    listOf(0 to "继承默认", 30 to "30s", 60 to "60s", 90 to "90s", 120 to "120s", 180 to "180s").forEach { (seconds, label) ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (exercise.restSeconds == seconds) "✓  $label" else label,
-                                    color = if (exercise.restSeconds == seconds) Blue else Ink,
-                                    fontSize = 12.sp
-                                )
-                            },
-                            onClick = {
-                                onChange(exercise.copy(restSeconds = seconds))
-                                restMenu = false
-                            }
-                        )
-                    }
+            Spacer(Modifier.height(7.dp))
+            RestPicker(
+                label = "动作休息",
+                value = exercise.restSeconds,
+                allowInherit = true,
+                onChange = { seconds ->
+                    onChange(exercise.copy(restSeconds = if (seconds <= 0) 0 else seconds.coerceIn(10, 600)))
                 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun rememberFieldBringIntoView(): Modifier {
-    val requester = remember { BringIntoViewRequester() }
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focused) {
-        if (focused) {
-            delay(180)
-            requester.bringIntoView()
-        }
-    }
-    return Modifier
-        .onFocusChanged { focused = it.isFocused }
-        .bringIntoViewRequester(requester)
-}
-
-@Composable
-private fun NumberField(value: Int, onValue: (Int) -> Unit, modifier: Modifier = Modifier) {
-    OutlinedTextField(
-        value = if (value == 0) "" else value.toString(),
-        onValueChange = { text -> onValue(text.filter { it.isDigit() }.toIntOrNull() ?: 0) },
-        modifier = modifier.height(52.dp).then(rememberFieldBringIntoView()),
-        singleLine = true,
-        shape = RoundedCornerShape(9.dp),
-        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, textAlign = TextAlign.Center),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-    )
-}
-
-private fun decimalText(value: Double): String = when {
-    value <= 0.0 -> ""
-    value % 1.0 == 0.0 -> value.toInt().toString()
-    else -> String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
-}
-
-private fun sanitizeDecimal(raw: String): String {
-    val normalized = raw.replace(',', '.')
-    val sb = StringBuilder()
-    var dot = false
-    var decimals = 0
-    normalized.forEach { c ->
-        when {
-            c.isDigit() && !dot -> sb.append(c)
-            c.isDigit() && decimals < 2 -> {
-                sb.append(c)
-                decimals++
-            }
-            c == '.' && !dot -> {
-                sb.append('.')
-                dot = true
-            }
-        }
-    }
-    return sb.toString()
-}
-
-@Composable
-private fun DecimalField(value: Double, onValue: (Double) -> Unit, modifier: Modifier = Modifier) {
-    var text by remember { mutableStateOf(decimalText(value)) }
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(value, focused) {
-        if (!focused) {
-            val formatted = decimalText(value)
-            if (text != formatted) text = formatted
-        }
-    }
-    OutlinedTextField(
-        value = text,
-        onValueChange = { raw ->
-            val clean = sanitizeDecimal(raw)
-            text = clean
-            onValue(clean.toDoubleOrNull() ?: 0.0)
-        },
-        modifier = modifier
-            .height(52.dp)
-            .then(rememberFieldBringIntoView())
-            .onFocusChanged { focused = it.isFocused },
-        singleLine = true,
-        shape = RoundedCornerShape(9.dp),
-        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, textAlign = TextAlign.Center),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-    )
-}
-
-@Composable
-private fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFFE9EBEE))
-            .padding(3.dp)
-    ) {
-        options.forEach { option ->
-            val active = option == selected
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (active) Paper else Color.Transparent)
-                    .clickable { onSelect(option) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    label(option),
-                    color = if (active) Ink else GrayText,
-                    fontSize = 10.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
-                )
-            }
+            )
         }
     }
 }
 
 // ------------------------------------------------------------------ history
 
-@Composable
-private fun HistoryScreen(sessions: List<Session>, onOpen: (Session) -> Unit, onExportAll: () -> Unit) {
-    val scroll = rememberScrollState()
-    val week = remember(sessions) { weekStats(sessions) }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(scroll)
-            .padding(horizontal = 22.dp)
-    ) {
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column {
-                Kicker("02 / HISTORY · 历史")
-                Text("训练记录", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, modifier = Modifier.padding(top = 5.dp))
-            }
-            Spacer(Modifier.weight(1f))
-            TextLink("导出", Blue) { onExportAll() }
-        }
-
-        Spacer(Modifier.height(16.dp))
-        CardBox(padding = 16) {
-            Column {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Kicker("THIS WEEK · 本周")
-                    Text("${week.count} 次训练", color = GrayMuted, fontSize = 9.sp)
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text("${week.count}", color = Ink, fontSize = 40.sp, fontWeight = FontWeight.Bold, letterSpacing = (-2).sp)
-                    Spacer(Modifier.width(4.dp))
-                    Text("次", color = GrayMuted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 6.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text("${week.totalText} · 平均 ${week.avgHr}", color = GrayText, fontSize = 10.sp, modifier = Modifier.padding(bottom = 7.dp))
-                }
-                WeekSparkline(week.values, Modifier.fillMaxWidth().height(58.dp).padding(top = 8.dp))
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-        if (sessions.isEmpty()) {
-            Text("还没有训练记录", color = GrayMuted, fontSize = 11.sp)
-        }
-        sessions.forEach { session ->
-            CardBox(
-                modifier = Modifier
-                    .padding(bottom = 8.dp)
-                    .clickable { onOpen(session) },
-                padding = 14
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "${formatTime(session.startedAtMs)} · ${session.planName.ifBlank { "自由训练" }}",
-                            color = Ink,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "${session.sets.size} 组 · 平均 ${session.avgHr} / 最高 ${session.peakHr}",
-                            color = GrayMuted,
-                            fontSize = 9.sp,
-                            modifier = Modifier.padding(top = 3.dp)
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(formatDuration(session.elapsedMs), color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
-                        Text("查看 ›", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.padding(top = 2.dp))
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-    }
-}
-
 // ------------------------------------------------------------------ detail
 
 @Composable
-private fun DetailScreen(session: Session, onBack: () -> Unit, onExport: (Session) -> Unit, onDelete: (Session) -> Unit) {
+private fun DetailScreen(
+    session: Session,
+    onBack: () -> Unit,
+    onExport: (Session) -> Unit,
+    onDelete: (Session) -> Unit,
+    onAnalyze: () -> Unit
+) {
     val scroll = rememberScrollState()
     val avg = session.avgHr
     val peak = session.peakHr
@@ -2488,11 +2341,51 @@ private fun DetailScreen(session: Session, onBack: () -> Unit, onExport: (Sessio
                 session.sets.forEach { set ->
                     Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFF0F1F3)))
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        Text("${set.exerciseName} ${set.index}", color = Ink, fontSize = 9.sp, modifier = Modifier.weight(1f))
+                        val weight = session.effectiveWeightKg(set)
+                        val load = if (weight > 0 && set.reps > 0) {
+                            " · " + (if (weight % 1.0 == 0.0) weight.toInt().toString() else String.format(Locale.US, "%.1f", weight)) +
+                                "kg×${set.reps}"
+                        } else ""
+                        Text("${set.exerciseName} ${set.index}$load", color = Ink, fontSize = 9.sp, modifier = Modifier.weight(1f))
                         Text(formatDuration(set.durationMs), color = GrayText, fontSize = 9.sp, modifier = Modifier.width(58.dp), textAlign = TextAlign.End)
                         Text(if (set.restBeforeMs > 0) formatShortDuration(set.restBeforeMs) else "—", color = GrayText, fontSize = 9.sp, modifier = Modifier.width(52.dp), textAlign = TextAlign.End)
                         Text("${set.avgHr}/${set.maxHr}", color = GrayText, fontSize = 9.sp, modifier = Modifier.width(54.dp), textAlign = TextAlign.End)
                     }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        CardBox(padding = 12) {
+            Column {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Kicker("AI · 训练分析")
+                    Spacer(Modifier.weight(1f))
+                    TextLink(if (session.aiAnalysis.isBlank()) "开始分析" else "重新分析", Blue) { onAnalyze() }
+                }
+                if (session.aiAnalysis.isBlank()) {
+                    Text(
+                        "让 AI 结合这次训练和最近趋势，给出负荷、恢复与下次建议。",
+                        color = GrayMuted,
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                } else {
+                    Text(
+                        "生成于 ${formatTime(session.aiAnalysisAtMs)}",
+                        color = GrayMuted,
+                        fontSize = 8.sp,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        session.aiAnalysis,
+                        color = Ink,
+                        fontSize = 11.sp,
+                        lineHeight = 18.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text("AI 建议仅供参考，不能替代专业教练或医生", color = GrayMuted, fontSize = 8.sp)
                 }
             }
         }
@@ -2732,7 +2625,8 @@ private fun SettingsScreen(
     s: UiState,
     engine: Engine,
     updateState: UpdateState,
-    onExportAll: () -> Unit
+    onExportAll: () -> Unit,
+    onOpenAiSettings: () -> Unit
 ) {
     var confirmClear by remember { mutableStateOf(false) }
     var showUpdateSource by remember { mutableStateOf(false) }
@@ -2838,6 +2732,41 @@ private fun SettingsScreen(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text("请在手环设置中开启「心率广播」", color = GrayMuted, fontSize = 8.sp)
+            }
+        }
+
+        Spacer(Modifier.height(9.dp))
+        CardBox(padding = 12) {
+            Column {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("AI 教练", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "实验性",
+                        color = Blue,
+                        fontSize = 8.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xFFF5F8FF))
+                            .border(1.dp, Color(0xFFC9D9F8), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    when {
+                        !s.aiConfigured -> "未配置：填写 Base URL、模型和 API Key 后可用"
+                        !s.aiConsent -> "已配置 · 尚未授权读取数据"
+                        else -> "已配置 · 已授权"
+                    },
+                    color = GrayMuted,
+                    fontSize = 9.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextLink("打开设置", Blue) { onOpenAiSettings() }
+                    Text("在首页、计划页和数据页也能进入 AI", color = GrayMuted, fontSize = 8.sp)
+                }
             }
         }
 

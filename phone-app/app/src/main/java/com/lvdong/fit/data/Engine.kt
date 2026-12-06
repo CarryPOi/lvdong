@@ -9,6 +9,10 @@ import android.os.Vibrator
 import com.lvdong.fit.ble.BleDevice
 import com.lvdong.fit.ble.BleState
 import com.lvdong.fit.ble.HeartRateClient
+import com.lvdong.fit.ai.CoachContext
+import com.lvdong.fit.core.BodyData
+import com.lvdong.fit.core.BodyProfile
+import com.lvdong.fit.core.BodyRecord
 import com.lvdong.fit.core.Exercise
 import com.lvdong.fit.core.HrParser
 import com.lvdong.fit.core.HrSample
@@ -16,7 +20,9 @@ import com.lvdong.fit.core.Plan
 import com.lvdong.fit.core.PlanSet
 import com.lvdong.fit.core.Protocol
 import com.lvdong.fit.core.RestRecord
+import com.lvdong.fit.core.ScheduleDraft
 import com.lvdong.fit.core.ScheduleEntry
+import com.lvdong.fit.core.ScheduleRules
 import com.lvdong.fit.core.Session
 import com.lvdong.fit.core.SessionSummary
 import com.lvdong.fit.core.SetRecord
@@ -59,6 +65,8 @@ data class LiveUi(
     val targetReps: Int,
     val targetWeightKg: Double,
     val targetDurationSec: Int,
+    val actualReps: Int,
+    val actualWeightKg: Double,
     val totalElapsedMs: Long,
     val setElapsedMs: Long,
     val restLeftMs: Long,
@@ -105,6 +113,10 @@ data class UiState(
     val restVibrate: Boolean = true,
     val restSound: Boolean = true,
     val restTone: String = "beep",
+    val bodyProfile: BodyProfile = BodyProfile(),
+    val bodyRecords: List<BodyRecord> = emptyList(),
+    val aiConsent: Boolean = false,
+    val aiConfigured: Boolean = false,
     val liveInfo: LiveUi? = null
 )
 
@@ -149,6 +161,8 @@ class Engine private constructor(private val app: Application) {
 
         var setStartedAt = 0L
         var target: PlanSet? = null
+        var actualReps = 0
+        var actualWeightKg = 0.0
         var restStartedAt = 0L
         var restPlannedMs = 0L
         var restAfterSetId = ""
@@ -249,8 +263,10 @@ class Engine private constructor(private val app: Application) {
     private val store = SessionStore(app)
     private val planStore = PlanStore(app)
     private val scheduleStore = ScheduleStore(app)
+    private val bodyStore = BodyStore(app)
     private var planList: List<Plan> = planStore.load()
     private var scheduleList: List<ScheduleEntry> = scheduleStore.load()
+    private var bodyData: BodyData = bodyStore.load()
     private var activePlanId: String = ensureActivePlan(settings.activePlanId)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = Any()
@@ -270,7 +286,10 @@ class Engine private constructor(private val app: Application) {
             schedules = scheduleList,
             restVibrate = settings.restVibrate,
             restSound = settings.restSound,
-            restTone = settings.restTone
+            restTone = settings.restTone,
+            bodyProfile = bodyData.profile,
+            bodyRecords = bodyData.records,
+            aiConsent = settings.aiConsent
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -299,6 +318,7 @@ class Engine private constructor(private val app: Application) {
         startWearable()
         startBle()
         startTicker()
+        refreshAiConfig()
     }
 
     private fun startWearable() {
@@ -419,9 +439,7 @@ class Engine private constructor(private val app: Application) {
     }
 
     fun saveSchedules(entries: List<ScheduleEntry>) {
-        scheduleList = entries
-            .filter { it.dayOfWeek in 1..7 && it.startMinute in 0..1439 && it.endMinute in 1..1440 && it.endMinute > it.startMinute }
-            .sortedWith(compareBy({ it.dayOfWeek }, { it.startMinute }))
+        scheduleList = ScheduleRules.normalize(entries)
         scheduleStore.save(scheduleList)
         _state.update { it.copy(schedules = scheduleList) }
     }
@@ -519,6 +537,8 @@ class Engine private constructor(private val app: Application) {
                 l.segments.clear()
             }
             l.target = target
+            l.actualReps = target?.reps ?: 0
+            l.actualWeightKg = target?.weightKg ?: 0.0
             l.setStartedAt = now
             l.phase = LivePhase.SET
             l.ensureSegment(now)
@@ -547,7 +567,8 @@ class Engine private constructor(private val app: Application) {
                 endMs = now,
                 avgHr = avg,
                 maxHr = max,
-                reps = t?.reps ?: 0,
+                reps = if (l.actualReps > 0) l.actualReps else (t?.reps ?: 0),
+                weightKg = l.actualWeightKg,
                 restBeforeMs = restBefore,
                 planned = l.plan != null && t != null,
                 planSetIndex = if (l.plan != null) l.setIndex else -1,
@@ -575,7 +596,7 @@ class Engine private constructor(private val app: Application) {
         if (plan != null) {
             val ex = plan.exercises.getOrNull(l.exIndex)
             val sec = ex?.restSeconds?.takeIf { it > 0 } ?: plan.defaultRestSeconds
-            return if (sec > 0) sec else 90
+            return if (sec in 10..600) sec else 90
         }
         // 设置页不再提供全局休息；自由训练固定 90 秒。
         return 90
@@ -715,6 +736,24 @@ class Engine private constructor(private val app: Application) {
         sendState()
     }
 
+    /** 本组实际次数（训练中手动修正）。 */
+    fun setActualReps(value: Int) {
+        synchronized(lock) {
+            val l = live ?: return
+            l.actualReps = value.coerceIn(0, 999)
+        }
+        publishLive()
+    }
+
+    /** 本组实际重量（训练中手动修正）。 */
+    fun setActualWeight(value: Double) {
+        synchronized(lock) {
+            val l = live ?: return
+            l.actualWeightKg = if (value < 0.0) 0.0 else value.coerceAtMost(1000.0)
+        }
+        publishLive()
+    }
+
     fun endSession() {
         val now = System.currentTimeMillis()
         var captured: LiveSession? = null
@@ -735,7 +774,8 @@ class Engine private constructor(private val app: Application) {
                             endMs = now,
                             avgHr = if (window.isEmpty()) 0 else window.sumOf { it.bpm } / window.size,
                             maxHr = window.maxOfOrNull { it.bpm } ?: 0,
-                            reps = t?.reps ?: 0,
+                            reps = if (l.actualReps > 0) l.actualReps else (t?.reps ?: 0),
+                            weightKg = l.actualWeightKg,
                             restBeforeMs = (l.setStartedAt - lastEnd).coerceAtLeast(0L),
                             planned = l.plan != null && t != null,
                             planSetIndex = if (l.plan != null) l.setIndex else -1,
@@ -855,6 +895,8 @@ class Engine private constructor(private val app: Application) {
             targetReps = target?.reps ?: 0,
             targetWeightKg = target?.weightKg ?: 0.0,
             targetDurationSec = target?.durationSec ?: 0,
+            actualReps = l.actualReps,
+            actualWeightKg = l.actualWeightKg,
             totalElapsedMs = l.elapsed(now),
             setElapsedMs = l.setElapsed(now),
             restLeftMs = l.restLeft(now),
@@ -1110,6 +1152,89 @@ class Engine private constructor(private val app: Application) {
     fun sessionCsv(session: Session): String = CsvExporter.sessionCsv(session)
 
     fun allSessionsCsv(): String = CsvExporter.summaryCsv(_state.value.sessions)
+
+    // ---------------- 身体数据 ----------------
+
+    fun saveBodyProfile(profile: BodyProfile) {
+        bodyData = bodyData.copy(profile = profile.copy(updatedAtMs = System.currentTimeMillis()))
+        bodyStore.save(bodyData)
+        _state.update { it.copy(bodyProfile = bodyData.profile, bodyRecords = bodyData.records) }
+    }
+
+    fun saveBodyRecord(record: BodyRecord) {
+        val list = bodyData.records.filterNot { it.id == record.id } + record
+        bodyData = bodyData.copy(records = list.sortedByDescending { it.dateMs })
+        bodyStore.save(bodyData)
+        _state.update { it.copy(bodyRecords = bodyData.records, bodyProfile = bodyData.profile) }
+    }
+
+    fun deleteBodyRecord(id: String) {
+        bodyData = bodyData.copy(records = bodyData.records.filterNot { it.id == id })
+        bodyStore.save(bodyData)
+        _state.update { it.copy(bodyRecords = bodyData.records) }
+    }
+
+    fun bodyCsv(): String = CsvExporter.bodyCsv(bodyData.profile, bodyData.records)
+
+    // ---------------- AI ----------------
+
+    /** 组装发给模型的 <user_data> 快照；focusSessionId 为正在分析的训练。 */
+    fun coachSnapshot(focusSessionId: String? = null): String {
+        val s = _state.value
+        return CoachContext.snapshot(
+            sessions = s.sessions,
+            profile = bodyData.profile,
+            records = bodyData.records,
+            exercises = s.exercises,
+            schedules = s.schedules,
+            focusSessionId = focusSessionId
+        )
+    }
+
+    fun setAiConsent(value: Boolean) {
+        settings.aiConsent = value
+        _state.update { it.copy(aiConsent = value) }
+    }
+
+    /** 保存配置/密钥后刷新状态（用于设置页展示）。 */
+    fun refreshAiConfig() {
+        runCatching {
+            val repo = com.lvdong.fit.ai.AiRepository.get()
+            _state.update { it.copy(aiConsent = repo.consent(), aiConfigured = repo.isConfigured()) }
+        }
+    }
+
+    /** 一次保存：新计划 + 勾选的周安排 + 设为当前计划。 */
+    fun savePlanAndSchedule(plan: Plan, drafts: List<ScheduleDraft>) {
+        savePlan(plan)
+        val entries = drafts
+            .filter { it.dayOfWeek in 1..7 }
+            .map {
+                ScheduleEntry(
+                    id = UUID.randomUUID().toString(),
+                    dayOfWeek = it.dayOfWeek,
+                    startMinute = it.startMinute,
+                    endMinute = it.endMinute,
+                    planId = plan.id
+                )
+            }
+        if (entries.isNotEmpty()) saveSchedules(scheduleList + entries)
+        setActivePlan(plan.id)
+    }
+
+    /** 把 AI 分析结果写回训练记录。 */
+    fun saveSessionAnalysis(sessionId: String, text: String) {
+        scope.launch(Dispatchers.IO) {
+            val current = _state.value.sessions.firstOrNull { it.id == sessionId } ?: return@launch
+            val updated = current.copy(
+                aiAnalysis = text,
+                aiAnalysisAtMs = System.currentTimeMillis()
+            )
+            store.save(updated)
+            val list = store.loadAll()
+            _state.update { it.copy(sessions = list) }
+        }
+    }
 
     fun clearError() {
         _state.update { it.copy(error = null, bridgeLog = null) }

@@ -8,6 +8,7 @@ import com.lvdong.fit.core.PlanExercise
 import com.lvdong.fit.core.PlanSet
 import com.lvdong.fit.core.Session
 import com.lvdong.fit.core.ScheduleEntry
+import com.lvdong.fit.core.ScheduleRules
 import java.io.File
 
 /** 训练记录存储：一次训练一个 JSON 文件，写入用临时文件 + rename 保证原子性。 */
@@ -47,7 +48,9 @@ class SessionStore(context: Context) {
         exerciseOrder = s.exerciseOrder ?: emptyList(),
         sets = s.sets ?: emptyList(),
         hr = s.hr ?: emptyList(),
-        rests = s.rests ?: emptyList()
+        rests = s.rests ?: emptyList(),
+        aiAnalysis = s.aiAnalysis ?: "",
+        aiAnalysisAtMs = s.aiAnalysisAtMs
     )
 
     fun delete(id: String) {
@@ -118,10 +121,9 @@ class ScheduleStore(context: Context) {
     fun load(): List<ScheduleEntry> {
         if (!file.exists()) return emptyList()
         return try {
-            gson.fromJson(file.readText(Charsets.UTF_8), Array<ScheduleEntry>::class.java)
-                ?.filter { it.dayOfWeek in 1..7 && it.startMinute in 0..1439 && it.endMinute in 0..1440 }
-                ?.sortedWith(compareBy({ it.dayOfWeek }, { it.startMinute }))
-                ?: emptyList()
+            val arr = gson.fromJson(file.readText(Charsets.UTF_8), Array<ScheduleEntry>::class.java)
+                ?.toList() ?: emptyList()
+            ScheduleRules.normalize(arr)
         } catch (e: Exception) {
             emptyList()
         }
@@ -189,6 +191,26 @@ class Settings(context: Context) {
     var lastUpdateCheckMs: Long
         get() = sp.getLong("last_update_check", 0L)
         set(value) = sp.edit().putLong("last_update_check", value).apply()
+
+    // ---------------- AI 教练 ----------------
+
+    /** openai / deepseek / kimi / custom */
+    var aiProvider: String
+        get() = sp.getString("ai_provider", "deepseek") ?: "deepseek"
+        set(value) = sp.edit().putString("ai_provider", value).apply()
+
+    var aiBaseUrl: String
+        get() = sp.getString("ai_base_url", "") ?: ""
+        set(value) = sp.edit().putString("ai_base_url", value.trim()).apply()
+
+    var aiModel: String
+        get() = sp.getString("ai_model", "") ?: ""
+        set(value) = sp.edit().putString("ai_model", value.trim()).apply()
+
+    /** 是否允许把训练/身体数据发送到用户配置的 API。默认拒绝。 */
+    var aiConsent: Boolean
+        get() = sp.getBoolean("ai_consent", false)
+        set(value) = sp.edit().putBoolean("ai_consent", value).apply()
 
     var pendingUpdateVersionCode: Int
         get() = sp.getInt("pending_update_version", 0)

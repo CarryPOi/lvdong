@@ -184,16 +184,41 @@ class CsvTest {
     fun exportsSessionCsv() {
         val csv = CsvExporter.sessionCsv(session)
         val lines = csv.trim().lines()
-        assertEquals("row_type,started_at,exercise,set_index,reps,duration_s,avg_hr,max_hr,hr_bpm", lines[0])
+        assertEquals("row_type,started_at,exercise,set_index,reps,weight_kg,duration_s,avg_hr,max_hr,hr_bpm", lines[0])
         assertTrue(lines[1].startsWith("set,"))
         assertTrue(lines[1].contains("\"深蹲,杠铃\""))
         assertTrue(lines.any { it.startsWith("hr,") && it.endsWith(",118") })
     }
 
     @Test
-    fun exportsSummaryCsv() {
-        val csv = CsvExporter.summaryCsv(listOf(session))
-        assertTrue(csv.startsWith("session_id,started_at"))
-        assertTrue(csv.contains("s1"))
+    fun exportsWeightAndVolume() {
+        val withWeight = session.copy(
+            sets = listOf(
+                SetRecord(1, "squat", "深蹲", 1_700_000_000_000, 1_700_000_060_000, 120, 140, reps = 8, weightKg = 62.5)
+            )
+        )
+        val csv = CsvExporter.sessionCsv(withWeight)
+        val setLine = csv.lines().first { it.startsWith("set,") }
+        val columns = setLine.split(',')
+        assertEquals("8", columns[4])
+        assertEquals("62.5", columns[5])
+        assertEquals(500.0, withWeight.totalVolumeKg, 0.001)
+
+        val summary = CsvExporter.summaryCsv(listOf(withWeight))
+        assertTrue(summary.startsWith("session_id,started_at"))
+        assertTrue(summary.contains(",volume_kg"))
+        assertTrue(summary.trim().endsWith("500.0"))
+    }
+
+    @Test
+    fun exportsBodyCsv() {
+        val profile = com.lvdong.fit.core.BodyProfile(heightCm = 178.0, birthYear = 1998, goalWeightKg = 70.0, weeklyGoal = 4)
+        val records = listOf(
+            com.lvdong.fit.core.BodyRecord("b1", 1_700_000_000_000, weightKg = 76.4, bodyFatPct = 18.2, waistCm = 82.0)
+        )
+        val csv = CsvExporter.bodyCsv(profile, records)
+        assertTrue(csv.contains("height_cm=178.0"))
+        assertTrue(csv.contains("date,weight_kg,body_fat_pct"))
+        assertTrue(csv.contains("76.4,18.2,82.0"))
     }
 }

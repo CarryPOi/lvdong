@@ -1,4 +1,4 @@
-import java.util.Properties
+﻿import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -21,8 +21,8 @@ android {
         applicationId = "com.lvdong.fit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.8.0"
+        versionCode = 10
+        versionName = "1.9.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         buildConfigField(
@@ -83,7 +83,7 @@ android {
 }
 
 dependencies {
-    // 小米穿戴第三方 APP 能力开放 SDK（官方 interconnect demo 内附）
+    // 灏忕背绌挎埓绗笁鏂?APP 鑳藉姏寮€鏀?SDK锛堝畼鏂?interconnect demo 鍐呴檮锛?
     implementation(files("libs/xms-wearable-lib_1.4_release.aar"))
 
     implementation("androidx.core:core-ktx:1.13.1")
@@ -108,3 +108,4 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
 }
+

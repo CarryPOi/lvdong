@@ -54,22 +54,50 @@ data class Plan(
     val totalExercises: Int get() = exercises.size
 }
 
-/** 周计划中的一个时间段：星期 1=周一…7=周日，分钟从 0 点开始。 */
+/**
+ * 周计划中的一个时间段：星期 1=周一…7=周日，分钟从 0 点开始。
+ * 开始/结束均可留空：只有开始表示"该时间之后"，只有结束表示"该时间之前"，
+ * 都为空表示当天不限时间。
+ */
 data class ScheduleEntry(
     val id: String,
     val dayOfWeek: Int,
-    val startMinute: Int,
-    val endMinute: Int,
+    val startMinute: Int? = null,
+    val endMinute: Int? = null,
     val planId: String
 ) {
     val dayLabel: String
-        get() = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
-            .getOrElse((dayOfWeek - 1).coerceIn(0, 6)) { "周一" }
+        get() = ScheduleRules.DAY_LABELS.getOrElse((dayOfWeek - 1).coerceIn(0, 6)) { "周一" }
 
-    fun timeText(): String = "%02d:%02d–%02d:%02d".format(
-        startMinute / 60, startMinute % 60, endMinute / 60, endMinute % 60
-    )
+    /** 列表展示用：07:00–08:30 / 07:00 起 / 至 08:30 / 不限时间。 */
+    fun timeText(): String {
+        val s = startMinute
+        val e = endMinute
+        return when {
+            s != null && e != null -> "${ScheduleRules.clock(s)}–${ScheduleRules.clock(e)}"
+            s != null -> "${ScheduleRules.clock(s)} 起"
+            e != null -> "至 ${ScheduleRules.clock(e)}"
+            else -> "不限时间"
+        }
+    }
+
+    /** 当前时刻是否处在该时段内。两个时间都为空时不算"进行中"。 */
+    fun isActiveAt(minuteOfDay: Int): Boolean {
+        val s = startMinute ?: return endMinute != null && minuteOfDay < endMinute
+        val e = endMinute ?: return minuteOfDay >= s
+        return minuteOfDay >= s && minuteOfDay < e
+    }
+
+    /** 排序键：无开始时间的排在当天最后。 */
+    val sortKey: Int get() = startMinute ?: Int.MAX_VALUE
 }
+
+/** AI 生成的排期草稿（保存前由用户勾选）。 */
+data class ScheduleDraft(
+    val dayOfWeek: Int,
+    val startMinute: Int? = null,
+    val endMinute: Int? = null
+)
 
 /** 一次心率采样，tMs 为 epoch 毫秒。 */
 data class HrSample(val tMs: Long, val bpm: Int)
@@ -84,6 +112,8 @@ data class SetRecord(
     val avgHr: Int,
     val maxHr: Int,
     val reps: Int = 0,
+    /** 实际使用的重量；旧记录为 0，统计时回退 [targetWeightKg]。 */
+    val weightKg: Double = 0.0,
     val restBeforeMs: Long = 0,
     val planned: Boolean = false,
     val planSetIndex: Int = -1,
@@ -121,8 +151,23 @@ data class Session(
     val planSets: Int = 0,
     val activeMs: Long = 0,
     val restMs: Long = 0,
-    val rests: List<RestRecord> = emptyList()
+    val rests: List<RestRecord> = emptyList(),
+    /** 上次 AI 分析结果；空表示还没分析过。 */
+    val aiAnalysis: String = "",
+    val aiAnalysisAtMs: Long = 0L
 ) {
+    /** 实际重量优先，缺失时回退计划目标重量。 */
+    fun effectiveWeightKg(set: SetRecord): Double =
+        if (set.weightKg > 0) set.weightKg else set.targetWeightKg
+
+    /** 训练容量：Σ 次数 × 重量（kg）。没有重量数据的记录返回 0。 */
+    val totalVolumeKg: Double
+        get() = sets.sumOf { it.reps.toDouble() * effectiveWeightKg(it) }
+
+    /** 是否有任何可用的重量数据。 */
+    val hasWeightData: Boolean
+        get() = sets.any { effectiveWeightKg(it) > 0.0 && it.reps > 0 }
+
     val avgHr: Int
         get() = if (hr.isEmpty()) 0 else hr.sumOf { it.bpm } / hr.size
 
@@ -154,6 +199,14 @@ data class Session(
                 wallMs = (last - first).coerceAtLeast(0L),
                 activeMs = list.sumOf { it.durationMs }
             )
+        }
+    }
+
+    companion object {
+        /** Epley 估算 1RM：w × (1 + reps / 30)。 */
+        fun estimate1Rm(weightKg: Double, reps: Int): Double {
+            if (weightKg <= 0.0 || reps <= 0) return 0.0
+            return weightKg * (1.0 + reps / 30.0)
         }
     }
 }
