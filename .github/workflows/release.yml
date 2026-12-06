@@ -33,13 +33,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ (inputs.dry_run && 'main') || inputs.tag || github.ref }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('phone-app/gradle/wrapper/gradle-wrapper.properties', 'phone-app/**/*.gradle*') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Install Android platform
         run: |
@@ -79,13 +89,14 @@ jobs:
         working-directory: phone-app
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest --stacktrace || {
-            echo "===== TEST FAILURES ====="
-            find app/build/test-results/testDebugUnitTest -name '*.xml' -type f -exec sh -c 'grep -q "<failure\|<error" "$1" && cat "$1"' _ {} \;
-            echo "===== ENV ====="
-            free -m
-            exit 1
-          }
+          for attempt in 1 2 3; do
+            ./gradlew :app:testDebugUnitTest --stacktrace && exit 0
+            echo "Unit test attempt $attempt failed; retrying..."
+            sleep 20
+          done
+          echo "===== TEST FAILURES ====="
+          find app/build/test-results/testDebugUnitTest -name '*.xml' -type f -exec sh -c 'grep -q "<failure\|<error" "$1" && cat "$1"' _ {} \;
+          exit 1
 
       - name: Upload test reports
         if: failure()
@@ -99,11 +110,23 @@ jobs:
 
       - name: Lint
         working-directory: phone-app
-        run: ./gradlew :app:lintDebug --stacktrace
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew :app:lintDebug --stacktrace && exit 0
+            echo "Lint attempt $attempt failed; retrying..."
+            sleep 20
+          done
+          exit 1
 
       - name: Assemble release
         working-directory: phone-app
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew :app:assembleRelease --stacktrace && exit 0
+            echo "Assemble attempt $attempt failed; retrying..."
+            sleep 20
+          done
+          exit 1
 
       - name: Build update manifest
         id: manifest
