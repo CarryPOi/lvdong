@@ -12,6 +12,7 @@
 | 文件 | SHA-256 |
 |---|---|
 | `dist/lvdong-phone.apk` | `05F1764AF64A4DF8AAC4CDFE3DB7E2AC5463A834467B72AF9F0377417CA01268` |
+| GitHub Release `lvdong-1.8.0.apk` | `15E4029F5BA05CA993124C583E391D530B984F0A493DBA37D5A2970ECD94507B` |
 | `dist/com.lvdong.fit.rpk` | `32DE8CC36F63F6713A6EE2949BEC0B2F8A8AFE02AEA48187302E49BCC744BB38` |
 | `phone-app/app/libs/xms-wearable-lib_1.4_release.aar` | `9C40FD1C5409BB948523D503AF71E2978AE522C35636AFE7D64F474C0F6BC195` |
 
@@ -19,7 +20,7 @@
 > v1.7.0 新增：首页今日训练计划、周计划多时段、首组开始计时、休息自动结束+震动、训练成果页、历史全程动作色段图、通知栏新图标。
 > v1.5.0 起手机端支持应用内在线升级：默认读取 GitHub Releases 的 `latest/download/update.json`，
 > 下载后校验 SHA-256、包名、versionCode 与签名证书，再调起系统安装器。
-> 发布：GitHub Actions 自动发布
+> 已发布：https://github.com/CarryPOi/lvdong/releases/tag/v1.8.0
 > 发布流程见 [release.md](release.md)。
 
 

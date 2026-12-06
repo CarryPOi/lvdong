@@ -110,7 +110,7 @@ v1.5.0 起：
 
 > 推荐一次配置 GitHub Actions secrets（keystore + 密码），之后 `git tag` + `git push` 就自动构建、测试并发布 Release；不需要每次提供 token。
 
-> v1.8.0 构建完成后通过 GitHub Actions 发布。
+> v1.8.0 已发布：https://github.com/CarryPOi/lvdong/releases/tag/v1.8.0
 
 ## 数据口径
 
