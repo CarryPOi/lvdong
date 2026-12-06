@@ -18,7 +18,7 @@
 > v1.7.0 新增：首页今日训练计划、周计划多时段、首组开始计时、休息自动结束+震动、训练成果页、历史全程动作色段图、通知栏新图标。
 > v1.5.0 起手机端支持应用内在线升级：默认读取 GitHub Releases 的 `latest/download/update.json`，
 > 下载后校验 SHA-256、包名、versionCode 与签名证书，再调起系统安装器。
-> 已发布：https://github.com/CarryPOi/lvdong/releases/tag/v1.6.0
+> 已发布：https://github.com/CarryPOi/lvdong/releases/tag/v1.7.0
 > 发布流程见 [release.md](release.md)。
 
 
