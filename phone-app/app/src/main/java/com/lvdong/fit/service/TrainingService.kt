@@ -61,9 +61,10 @@ class TrainingService : Service() {
             Engine.get().state.collectLatest { s ->
                 val manager = getSystemService(NotificationManager::class.java)
                 val text = when {
-                    s.sessionActive -> "训练中 · ${s.exerciseName}"
-                    s.node != null -> "手环通道已就绪"
-                    else -> "等待手环连接"
+                    s.sessionActive && s.hr > 0 -> "${s.exerciseName} · ${s.hr} BPM"
+                    s.sessionActive -> "${s.exerciseName} · 等待心率"
+                    s.hr > 0 -> "手环已连接 · ${s.hr} BPM"
+                    else -> "请在手环设置开启心率广播"
                 }
                 manager.notify(
                     NOTIF_ID,
@@ -121,9 +122,11 @@ class TrainingService : Service() {
             else -> "手环通道守护中"
         }
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.notif_title))
-            .setContentText("$text · $title")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("律动 · " + if (sessionActive) "训练中" else "手环守护")
+            .setContentText(if (sessionActive) "$text · $title" else text)
+            .setSmallIcon(R.drawable.ic_stat_lvdong)
+            .setColor(0xFF2563EB.toInt())
+            .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setContentIntent(pending)
             .build()

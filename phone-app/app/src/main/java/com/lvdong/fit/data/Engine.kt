@@ -1,6 +1,9 @@
 package com.lvdong.fit.data
 
 import android.app.Application
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
 import com.lvdong.fit.ble.BleDevice
 import com.lvdong.fit.ble.BleState
 import com.lvdong.fit.ble.HeartRateClient
@@ -11,6 +14,7 @@ import com.lvdong.fit.core.Plan
 import com.lvdong.fit.core.PlanSet
 import com.lvdong.fit.core.Protocol
 import com.lvdong.fit.core.RestRecord
+import com.lvdong.fit.core.ScheduleEntry
 import com.lvdong.fit.core.Session
 import com.lvdong.fit.core.SessionSummary
 import com.lvdong.fit.core.SetRecord
@@ -95,6 +99,7 @@ data class UiState(
     val clock: String = "--:--:--",
     val plans: List<Plan> = emptyList(),
     val activePlanId: String = "",
+    val schedules: List<ScheduleEntry> = emptyList(),
     val liveInfo: LiveUi? = null
 )
 
@@ -117,10 +122,11 @@ class Engine private constructor(private val app: Application) {
 
     private class LiveSession(
         val id: String,
-        val startedAtMs: Long,
+        var startedAtMs: Long,
         var plan: Plan?,
         val order: List<Exercise>
     ) {
+        var clockStarted = false
         var phase: LivePhase = LivePhase.READY
         var beforePause: LivePhase = LivePhase.READY
         var pauseStartedAt = 0L
@@ -158,7 +164,8 @@ class Engine private constructor(private val app: Application) {
             if (phase == LivePhase.PAUSED) (now - pauseStartedAt).coerceAtLeast(0L) else 0L
 
         fun elapsed(now: Long): Long =
-            (now - startedAtMs - pausedTotal - pausedNow(now)).coerceAtLeast(0L)
+            if (!clockStarted) 0L
+            else (now - startedAtMs - pausedTotal - pausedNow(now)).coerceAtLeast(0L)
 
         fun setElapsed(now: Long): Long {
             if (setStartedAt <= 0L) return 0L
@@ -236,7 +243,9 @@ class Engine private constructor(private val app: Application) {
     private val settings = Settings(app)
     private val store = SessionStore(app)
     private val planStore = PlanStore(app)
+    private val scheduleStore = ScheduleStore(app)
     private var planList: List<Plan> = planStore.load()
+    private var scheduleList: List<ScheduleEntry> = scheduleStore.load()
     private var activePlanId: String = ensureActivePlan(settings.activePlanId)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = Any()
@@ -252,7 +261,8 @@ class Engine private constructor(private val app: Application) {
             maxHr = settings.maxHr,
             exercises = settings.exercises,
             plans = planList,
-            activePlanId = activePlanId
+            activePlanId = activePlanId,
+            schedules = scheduleList
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -399,6 +409,18 @@ class Engine private constructor(private val app: Application) {
         _state.update { it.copy(plans = planList, activePlanId = activePlanId) }
     }
 
+    fun saveSchedules(entries: List<ScheduleEntry>) {
+        scheduleList = entries
+            .filter { it.dayOfWeek in 1..7 && it.startMinute in 0..1439 && it.endMinute in 1..1440 && it.endMinute > it.startMinute }
+            .sortedWith(compareBy({ it.dayOfWeek }, { it.startMinute }))
+        scheduleStore.save(scheduleList)
+        _state.update { it.copy(schedules = scheduleList) }
+    }
+
+    fun deleteSchedule(id: String) {
+        saveSchedules(scheduleList.filterNot { it.id == id })
+    }
+
     fun startPlan(planId: String? = null) {
         val id = planId ?: activePlanId
         val plan = planList.firstOrNull { it.id == id } ?: return
@@ -407,7 +429,7 @@ class Engine private constructor(private val app: Application) {
             if (live != null) return
             live = LiveSession(
                 UUID.randomUUID().toString(),
-                System.currentTimeMillis(),
+                0L,
                 plan,
                 settings.exercises
             ).apply {
@@ -442,7 +464,7 @@ class Engine private constructor(private val app: Application) {
         synchronized(lock) {
             if (live != null) return
             val order = settings.exercises
-            val l = LiveSession(UUID.randomUUID().toString(), System.currentTimeMillis(), null, order)
+            val l = LiveSession(UUID.randomUUID().toString(), 0L, null, order)
             if (exId != null) {
                 order.firstOrNull { it.id == exId }?.let {
                     l.exerciseId = it.id
@@ -479,6 +501,14 @@ class Engine private constructor(private val app: Application) {
             if (l.phase != LivePhase.READY) return
             val target = l.currentPlanSet()
             if (l.plan != null && target == null) return
+            if (!l.clockStarted) {
+                l.clockStarted = true
+                l.startedAtMs = now
+                l.pausedTotal = 0L
+                l.setPausedTotal = 0L
+                l.restPausedTotal = 0L
+                l.segments.clear()
+            }
             l.target = target
             l.setStartedAt = now
             l.phase = LivePhase.SET
@@ -634,6 +664,12 @@ class Engine private constructor(private val app: Application) {
         synchronized(lock) {
             val l = live ?: return
             if (l.phase == LivePhase.READY) {
+                val now = System.currentTimeMillis()
+                if (!l.clockStarted) {
+                    l.clockStarted = true
+                    l.startedAtMs = now
+                    l.pausedTotal = 0L
+                }
                 l.setStartedAt = l.sets.lastOrNull()?.endMs ?: l.startedAtMs
                 l.phase = LivePhase.SET
             }
@@ -667,36 +703,65 @@ class Engine private constructor(private val app: Application) {
 
     fun endSession() {
         val now = System.currentTimeMillis()
-        val l: LiveSession
+        var captured: LiveSession? = null
         synchronized(lock) {
-            l = live ?: return
-            if (l.phase == LivePhase.SET) {
-                // 自动结束当前组
-                val duration = l.setElapsed(now)
-                val lastEnd = l.sets.lastOrNull()?.endMs ?: l.startedAtMs
-                val window = l.samples.filter { it.tMs in l.setStartedAt..now }
-                val t = l.target
-                l.sets.add(
-                    SetRecord(
-                        index = l.sets.size + 1,
-                        exerciseId = l.exerciseId,
-                        exerciseName = l.exerciseName,
-                        startMs = l.setStartedAt,
-                        endMs = now,
-                        avgHr = if (window.isEmpty()) 0 else window.sumOf { it.bpm } / window.size,
-                        maxHr = window.maxOfOrNull { it.bpm } ?: 0,
-                        reps = t?.reps ?: 0,
-                        restBeforeMs = (l.setStartedAt - lastEnd).coerceAtLeast(0L),
-                        planned = l.plan != null && t != null,
-                        planSetIndex = if (l.plan != null) l.setIndex else -1,
-                        targetReps = t?.reps ?: 0,
-                        targetWeightKg = t?.weightKg ?: 0.0,
-                        targetDurationSec = t?.durationSec ?: 0
+            val l = live ?: return
+            if (l.clockStarted) {
+                if (l.phase == LivePhase.SET) {
+                    // 自动结束当前组
+                    val lastEnd = l.sets.lastOrNull()?.endMs ?: l.startedAtMs
+                    val window = l.samples.filter { it.tMs in l.setStartedAt..now }
+                    val t = l.target
+                    l.sets.add(
+                        SetRecord(
+                            index = l.sets.size + 1,
+                            exerciseId = l.exerciseId,
+                            exerciseName = l.exerciseName,
+                            startMs = l.setStartedAt,
+                            endMs = now,
+                            avgHr = if (window.isEmpty()) 0 else window.sumOf { it.bpm } / window.size,
+                            maxHr = window.maxOfOrNull { it.bpm } ?: 0,
+                            reps = t?.reps ?: 0,
+                            restBeforeMs = (l.setStartedAt - lastEnd).coerceAtLeast(0L),
+                            planned = l.plan != null && t != null,
+                            planSetIndex = if (l.plan != null) l.setIndex else -1,
+                            targetReps = t?.reps ?: 0,
+                            targetWeightKg = t?.weightKg ?: 0.0,
+                            targetDurationSec = t?.durationSec ?: 0
+                        )
                     )
-                )
-                l.segments.firstOrNull { it.id == l.exerciseId }?.lastEnd = now
+                    l.segments.firstOrNull { it.id == l.exerciseId }?.lastEnd = now
+                }
+                if ((l.phase == LivePhase.REST || (l.phase == LivePhase.PAUSED && l.beforePause == LivePhase.REST)) && l.restStartedAt > 0L) {
+                    l.rests.add(
+                        RestRecord(
+                            afterSetId = l.restAfterSetId,
+                            startMs = l.restStartedAt,
+                            endMs = now,
+                            plannedMs = l.restPlannedMs,
+                            skipped = false
+                        )
+                    )
+                    l.restStartedAt = 0L
+                    l.restPlannedMs = 0L
+                }
+                captured = l
             }
             live = null
+        }
+        val l = captured ?: run {
+            TrainingService.stop(app)
+            _state.update {
+                it.copy(
+                    sessionActive = false,
+                    paused = false,
+                    liveInfo = null,
+                    liveSets = emptyList(),
+                    restLeftMs = 0,
+                    error = "还没有开始第一组，本次训练没有保存"
+                )
+            }
+            return
         }
         val elapsed = l.elapsed(now)
         val session = Session(
@@ -925,13 +990,42 @@ class Engine private constructor(private val app: Application) {
             while (isActive) {
                 delay(1000)
                 tickCounter++
-                if (live != null) {
+                val now = System.currentTimeMillis()
+                val restExpired = synchronized(lock) {
+                    live?.let { it.phase == LivePhase.REST && it.restLeft(now) <= 0L } == true
+                }
+                if (restExpired) {
+                    endRest(false)
+                    vibrateRestDone()
+                } else if (live != null) {
                     publishLive()
                     sendState()
                 }
                 _state.update { it.copy(clock = clockFormatter.format(Instant.now())) }
             }
         }
+    }
+
+    /** 休息结束的短震动：两下短脉冲，不依赖界面在前台。 */
+    private fun vibrateRestDone() {
+        try {
+            val vibrator = app.getSystemService(Vibrator::class.java) ?: return
+            if (!vibrator.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(
+                    VibrationEffect.createWaveform(longArrayOf(0L, 120L, 80L, 180L), -1)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(longArrayOf(0L, 120L, 80L, 180L), -1)
+            }
+        } catch (_: Throwable) {
+            // 没有震动权限/硬件时不影响训练
+        }
+    }
+
+    fun clearLastSummary() {
+        _state.update { it.copy(lastSummary = null) }
     }
 
     // ---------------- 设置与导出 ----------------

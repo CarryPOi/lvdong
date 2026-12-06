@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+*{box-sizing:border-box;-webkit-font-smoothing:antialiased;}
+html,body{margin:0;width:390px;height:520px;overflow:hidden;background:#F3F4F6;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:#0A0A0A;}
+.page{width:390px;height:520px;padding:18px 20px;}
+.top{display:flex;justify-content:space-between;font-size:9px;letter-spacing:1.2px;color:#9CA3AF;font-weight:700;}
+.title{font-size:26px;font-weight:800;letter-spacing:-.8px;margin-top:10px;}
+.sub{font-size:10px;line-height:1.55;color:#6B7280;margin-top:5px;}
+.card{background:#fff;border:1px solid #E5E7EB;border-radius:22px;padding:14px;margin-top:14px;}
+.kicker{font-size:9px;letter-spacing:1.2px;color:#9CA3AF;font-weight:700;}
+.muted{font-size:8px;color:#9CA3AF;}
+.matrix{display:grid;grid-template-columns:52px repeat(5,34px) 50px;gap:3px;align-items:center;margin-top:10px;}
+.corner{font-size:7px;color:#9CA3AF;text-align:right;padding-right:4px;}
+.xnum{font-size:8px;color:#9CA3AF;text-align:center;font-weight:700;}
+.dur-head{font-size:7px;color:#9CA3AF;text-align:right;}
+.row-label{font-size:10px;font-weight:800;text-align:right;padding-right:5px;}
+.row-sub{font-size:7px;color:#9CA3AF;text-align:right;padding-right:5px;margin-top:-2px;}
+.cell{height:34px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;color:#fff;position:relative;}
+.cell.rest{font-size:7px;font-weight:600;color:currentColor;background:#fff;border:1px dashed currentColor;}
+.blue{color:#2563EB;}.blue .cell:not(.rest){background:#2563EB;}.blue .cell.rest{background:#EFF6FF;}
+.teal{color:#0F766E;}.teal .cell:not(.rest){background:#0F766E;}.teal .cell.rest{background:#F0FDFA;}
+.amber{color:#B45309;}.amber .cell:not(.rest){background:#B45309;}.amber .cell.rest{background:#FFFBEB;}
+.dur{font-size:9px;font-weight:800;text-align:right;color:#0A0A0A;}
+.dur small{display:block;font-size:6px;font-weight:400;color:#9CA3AF;margin-top:1px;}
+.axis-note{display:flex;justify-content:space-between;font-size:7px;color:#9CA3AF;margin-top:5px;}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:7px;color:#6B7280;margin-top:9px;padding-top:8px;border-top:1px solid #F1F5F9;}
+.legend span{display:flex;align-items:center;gap:3px;}
+.legend i{width:8px;height:8px;border-radius:2px;display:inline-block;font-style:normal;}
+.note{font-size:8px;color:#9CA3AF;line-height:1.55;margin-top:8px;padding:0 2px;}
+.formula{font-size:9px;color:#6B7280;color:#6B7280;margin-top:7px;background:#F8FAFC;border:1px solid #F1F5F9;border-radius:10px;padding:7px 9px;line-height:1.5;}
+.formula b{color:#0A0A0A;}
+</style></head>
+<body>
+<div class="page">
+  <div class="top"><span>HISTORY · 动作坐标</span><span>12月6日 · 力量训练</span></div>
+  <div class="title">动作坐标图</div>
+  <div class="sub">横轴单位 = 1 个组 / 1 段组间休息；纵轴 = 动作。每个动作合并成一行，不会因动作数量增加而变形。</div>
+
+  <div class="card">
+    <div class="row" style="display:flex;justify-content:space-between;align-items:center;">
+      <span class="kicker">EXERCISE MATRIX · 动作矩阵</span>
+      <span class="muted">单位格固定 1×1</span>
+    </div>
+
+    <div class="matrix">
+      <div class="corner">动作 \ 单元</div>
+      <div class="xnum">1</div><div class="xnum">2</div><div class="xnum">3</div><div class="xnum">4</div><div class="xnum">5</div>
+      <div class="dur-head">总时长</div>
+
+      <div style="grid-column:1;display:flex;flex-direction:column;align-items:flex-end;">
+        <div class="row-label">深蹲</div><div class="row-sub">3 组</div>
+      </div>
+      <div class="blue" style="display:contents;">
+        <div class="cell">1</div><div class="cell rest">休</div><div class="cell">2</div><div class="cell rest">休</div><div class="cell">3</div>
+      </div>
+      <div class="dur">14:00<small>含休息</small></div>
+
+      <div style="grid-column:1;display:flex;flex-direction:column;align-items:flex-end;">
+        <div class="row-label">卧推</div><div class="row-sub">3 组</div>
+      </div>
+      <div class="teal" style="display:contents;">
+        <div class="cell">1</div><div class="cell rest">休</div><div class="cell">2</div><div class="cell rest">休</div><div class="cell">3</div>
+      </div>
+      <div class="dur">14:00<small>含休息</small></div>
+
+      <div style="grid-column:1;display:flex;flex-direction:column;align-items:flex-end;">
+        <div class="row-label">硬拉</div><div class="row-sub">3 组</div>
+      </div>
+      <div class="amber" style="display:contents;">
+        <div class="cell">1</div><div class="cell rest">休</div><div class="cell">2</div><div class="cell rest">休</div><div class="cell">3</div>
+      </div>
+      <div class="dur">10:00<small>含休息</small></div>
+    </div>
+
+    <div class="axis-note"><span>单元 1 = 1 组</span><span>单元 2/4 = 组间休息</span><span>单元 3/5 = 组</span></div>
+
+    <div class="legend">
+      <span><i style="background:#2563EB;"></i>深蹲</span>
+      <span><i style="background:#0F766E;"></i>卧推</span>
+      <span><i style="background:#B45309;"></i>硬拉</span>
+      <span><i style="background:#EFF6FF;border:1px solid #BFDBFE;"></i>组间休息</span>
+      <span><i style="background:#E5E7EB;"></i>固定坐标格</span>
+    </div>
+
+    <div class="formula">
+      <b>一个动作 = 一行坐标：</b>第 1 组 → 休息 → 第 2 组 → 休息 → 第 3 组。<br>
+      行高、格宽固定为 1 单位；增加动作只增加行，不会横向挤压变形。
+    </div>
+  </div>
+
+  <div class="note">每个动作的总时长包含组间休息；颜色只代表动作，不表示心率。</div>
+</div>
+</body></html>

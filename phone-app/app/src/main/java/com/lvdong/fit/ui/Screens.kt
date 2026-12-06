@@ -1,6 +1,8 @@
 package com.lvdong.fit.ui
 
 import android.app.Activity
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -63,6 +65,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -83,7 +87,9 @@ import com.lvdong.fit.core.Exercise
 import com.lvdong.fit.core.Plan
 import com.lvdong.fit.core.PlanExercise
 import com.lvdong.fit.core.PlanSet
+import com.lvdong.fit.core.ScheduleEntry
 import com.lvdong.fit.core.Session
+import com.lvdong.fit.core.SessionSummary
 import com.lvdong.fit.core.SetRecord
 import com.lvdong.fit.core.Zone
 import com.lvdong.fit.data.Engine
@@ -95,7 +101,9 @@ import com.lvdong.fit.update.UpdateManifest
 import com.lvdong.fit.update.UpdateState
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
+import kotlinx.coroutines.delay
 import java.util.UUID
 
 private val Ink = Color(0xFF0A0A0A)
@@ -123,6 +131,8 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
     var tab by remember { mutableStateOf(MainTab.TRAIN) }
     var detail by remember { mutableStateOf<Session?>(null) }
     var editor by remember { mutableStateOf<Plan?>(null) }
+    var scheduleEditor by remember { mutableStateOf(false) }
+    var summaryOpen by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
     val updateManager = remember { UpdateManager.get() }
     val updateState by updateManager.state.collectAsStateWithLifecycle()
@@ -133,10 +143,14 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
     }
 
     val trainingFocus = s.sessionActive && s.liveInfo != null
-    val showBottom = detail == null && editor == null && !trainingFocus
+    val showBottom = detail == null && editor == null && !trainingFocus && !scheduleEditor && !(summaryOpen && s.lastSummary != null)
     var confirmExit by remember { mutableStateOf(false) }
     var confirmEndTraining by remember { mutableStateOf(false) }
     val context = LocalContext.current
+
+    LaunchedEffect(s.lastSummary?.sessionId) {
+        if (s.lastSummary != null && !s.sessionActive) summaryOpen = true
+    }
 
     LaunchedEffect(trainingFocus) {
         if (trainingFocus) tab = MainTab.TRAIN
@@ -144,9 +158,14 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
 
     BackHandler(enabled = true) {
         when {
+            picker -> picker = false
+            scheduleEditor -> scheduleEditor = false
             editor != null -> editor = null
             detail != null -> detail = null
-            picker -> picker = false
+            summaryOpen -> {
+                summaryOpen = false
+                engine.clearLastSummary()
+            }
             trainingFocus -> confirmEndTraining = true
             tab != MainTab.TRAIN -> tab = MainTab.TRAIN
             else -> confirmExit = true
@@ -154,8 +173,10 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
     }
 
     val route = when {
+        scheduleEditor -> "schedule"
         editor != null -> "editor"
         detail != null -> "detail"
+        summaryOpen && s.lastSummary != null -> "summary"
         trainingFocus -> "training"
         tab == MainTab.TRAIN -> "home"
         tab == MainTab.PLANS -> "plans"
@@ -186,6 +207,12 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
                 label = "screen"
             ) { current ->
                 when (current) {
+                    "schedule" -> ScheduleScreen(
+                        s = s,
+                        engine = engine,
+                        onBack = { scheduleEditor = false }
+                    )
+
                     "editor" -> {
                         val editing = editor
                         if (editing != null) {
@@ -220,6 +247,28 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
                         }
                     }
 
+                    "summary" -> {
+                        val summary = s.lastSummary
+                        if (summary != null) {
+                            SummaryScreen(
+                                summary = summary,
+                                session = s.sessions.firstOrNull { it.id == summary.sessionId },
+                                onDetail = {
+                                    val target = s.sessions.firstOrNull { it.id == summary.sessionId }
+                                    summaryOpen = false
+                                    engine.clearLastSummary()
+                                    if (target != null) detail = target else tab = MainTab.HISTORY
+                                },
+                                onDone = {
+                                    summaryOpen = false
+                                    engine.clearLastSummary()
+                                }
+                            )
+                        } else {
+                            Spacer(Modifier.fillMaxSize())
+                        }
+                    }
+
                     "training" -> TrainingScreen(
                         s = s,
                         engine = engine,
@@ -232,6 +281,7 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
                         engine = engine,
                         onStartFree = { engine.startFree() },
                         onOpenPlans = { tab = MainTab.PLANS },
+                        onOpenSchedule = { scheduleEditor = true },
                         onEditPlan = { editor = it }
                     )
 
@@ -626,12 +676,26 @@ private fun HomeScreen(
     engine: Engine,
     onStartFree: () -> Unit,
     onOpenPlans: () -> Unit,
+    onOpenSchedule: () -> Unit,
     onEditPlan: (Plan) -> Unit
 ) {
-    val plan = s.plans.firstOrNull { it.id == s.activePlanId } ?: s.plans.firstOrNull()
-    val planSets = plan?.totalSets ?: 0
     val scroll = rememberScrollState()
     val week = remember(s.sessions) { weekStats(s.sessions) }
+    val today = LocalDate.now()
+    val todayDow = today.dayOfWeek.value
+    val minuteOfDay = LocalTime.now().let { it.hour * 60 + it.minute }
+    val todaySlots = s.schedules.filter { it.dayOfWeek == todayDow }.sortedBy { it.startMinute }
+    val activeSlot = todaySlots.firstOrNull { minuteOfDay >= it.startMinute && minuteOfDay < it.endMinute }
+    val nextSlot = todaySlots.firstOrNull { it.startMinute >= minuteOfDay }
+    val chosenSlot = activeSlot ?: nextSlot ?: todaySlots.firstOrNull()
+    val scheduledPlan = chosenSlot?.let { slot -> s.plans.firstOrNull { it.id == slot.planId } }
+    val plan = scheduledPlan ?: s.plans.firstOrNull { it.id == s.activePlanId } ?: s.plans.firstOrNull()
+    val planSets = plan?.totalSets ?: 0
+    val weekStart = today.minusDays((todayDow - 1).toLong())
+    val connected = s.bleState is BleState.Connected
+    val dateText = "${today.monthValue}月${today.dayOfMonth}日 · " + when (todayDow) {
+        1 -> "周一"; 2 -> "周二"; 3 -> "周三"; 4 -> "周四"; 5 -> "周五"; 6 -> "周六"; else -> "周日"
+    }
 
     Column(
         Modifier
@@ -652,103 +716,181 @@ private fun HomeScreen(
 
         Spacer(Modifier.height(12.dp))
         CardBox(padding = 12) {
-            val connected = s.bleState is BleState.Connected
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                BandLinkIndicator(s) { if (!connected) engine.startScan(false) }
-                Spacer(Modifier.weight(1f))
-                TextLink(if (connected) "已连接" else "扫描", if (connected) GrayMuted else Blue) {
-                    if (!connected) engine.startScan(false)
-                }
-            }
-        }
-
-        Spacer(Modifier.height(20.dp))
-        Kicker("00 / TODAY · 今日")
-        Spacer(Modifier.height(10.dp))
-        Text(
-            buildAnnotatedString {
-                append("今天还有\n")
-                withStyle(SpanStyle(color = Blue)) { append("$planSets 组") }
-                append("，慢慢来。")
-            },
-            color = Ink,
-            fontSize = 38.sp,
-            lineHeight = 46.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-1.2).sp
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            if (plan != null) "${plan.name} · ${plan.exercises.size} 个动作 · 休息 ${plan.defaultRestSeconds}s"
-            else "还没有计划 · 先去「计划」新建一套",
-            color = GrayText,
-            fontSize = 12.sp,
-            lineHeight = 20.sp
-        )
-
-        Spacer(Modifier.height(18.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-            HomeStat("动作", if (plan != null) "${plan.exercises.size}" else "0")
-            HomeStat("组数", "$planSets")
-            HomeStat("预计", if (planSets > 0) "${planSets * 3}" else "0", "分")
-        }
-
-        Spacer(Modifier.height(18.dp))
-        if (plan != null) {
-            PrimaryButton("开始训练 →") { engine.startPlan(plan.id) }
-            Spacer(Modifier.height(10.dp))
-        } else {
-            PrimaryButton("新建计划 →") {
-                onEditPlan(newPlan())
-            }
-            Spacer(Modifier.height(10.dp))
-        }
-        SecondaryButton("自由训练") { onStartFree() }
-        Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
-            TextLink("计划管理") { onOpenPlans() }
-            if (plan != null) TextLink("编辑计划") { onEditPlan(plan) }
-        }
-
-        Spacer(Modifier.height(20.dp))
-        CardBox(padding = 16) {
             Column {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Kicker("STREAK · 本周")
-                    Text("最近 7 天", color = GrayMuted, fontSize = 9.sp)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    BandLinkIndicator(s) { if (!connected) engine.startScan(false) }
+                    Spacer(Modifier.weight(1f))
+                    TextLink(if (connected) "已连接" else "扫描", if (connected) GrayMuted else Blue) {
+                        if (!connected) engine.startScan(false)
+                    }
                 }
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text("${week.count}", color = Ink, fontSize = 44.sp, fontWeight = FontWeight.Bold, letterSpacing = (-2).sp)
-                    Spacer(Modifier.width(4.dp))
-                    Text("次", color = GrayMuted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 6.dp))
-                    Spacer(Modifier.width(10.dp))
+                if (!connected) {
                     Text(
-                        "${week.totalText} · 平均 ${week.avgHr}",
-                        color = GrayText,
-                        fontSize = 10.sp,
-                        modifier = Modifier.padding(bottom = 7.dp)
+                        "请在手环设置中开启心率广播",
+                        color = GrayMuted,
+                        fontSize = 8.sp,
+                        modifier = Modifier.padding(start = 33.dp, top = 4.dp)
                     )
                 }
-                WeekSparkline(week.values, Modifier.fillMaxWidth().height(58.dp).padding(top = 10.dp))
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("周一", color = GrayMuted, fontSize = 8.sp)
-                    Text("周三", color = GrayMuted, fontSize = 8.sp)
-                    Text("周五", color = GrayMuted, fontSize = 8.sp)
-                    Text("周日", color = GrayMuted, fontSize = 8.sp)
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Kicker("00 / TODAY · 今日", blue = true)
+            Spacer(Modifier.weight(1f))
+            Text(dateText, color = GrayMuted, fontSize = 9.sp)
+        }
+        Spacer(Modifier.height(8.dp))
+
+        CardBox(padding = 16) {
+            Column {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (chosenSlot != null) {
+                        Text(
+                            chosenSlot.timeText(),
+                            color = Blue,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(BluePale)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        when {
+                            activeSlot != null -> "进行中"
+                            nextSlot != null -> "下一个时段"
+                            chosenSlot != null -> "今日安排"
+                            else -> "今日未安排"
+                        },
+                        color = GrayText,
+                        fontSize = 9.sp
+                    )
+                    Spacer(Modifier.weight(1f))
+                    TextLink("周计划", Blue) { onOpenSchedule() }
+                }
+                Spacer(Modifier.height(7.dp))
+                Text(plan?.name ?: "还没有训练计划", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
+                Text(
+                    if (plan != null) "${plan.exercises.size} 个动作 · $planSets 组 · 休息 ${plan.defaultRestSeconds}s"
+                    else "去「计划」新建一套，然后安排到本周",
+                    color = GrayText,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                if (plan != null) {
+                    Spacer(Modifier.height(10.dp))
+                    plan.exercises.take(3).forEach { ex ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "%02d".format(plan.exercises.indexOf(ex) + 1),
+                                color = GrayMuted,
+                                fontSize = 8.sp,
+                                modifier = Modifier.width(22.dp)
+                            )
+                            Text(ex.name, color = Ink, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                "${ex.sets.size} 组" + (ex.sets.firstOrNull()?.targetText()?.let { " · $it" } ?: ""),
+                                color = GrayText,
+                                fontSize = 9.sp
+                            )
+                        }
+                    }
+                    if (plan.exercises.size > 3) {
+                        Text("+${plan.exercises.size - 3} 个动作", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.padding(start = 22.dp, top = 2.dp))
+                    }
+                    Spacer(Modifier.height(9.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                        PlanMiniStat("动作", "${plan.exercises.size}", Modifier.weight(1f))
+                        PlanMiniStat("组数", "$planSets", Modifier.weight(1f))
+                        PlanMiniStat("预计", if (planSets > 0) "${planSets * 3} 分" else "0", Modifier.weight(1f))
+                        PlanMiniStat("休息", "${plan.defaultRestSeconds}s", Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    PrimaryButton(if (chosenSlot != null) "开始今日训练 →" else "开始计划训练 →") {
+                        engine.startPlan(plan.id)
+                    }
+                } else {
+                    Spacer(Modifier.height(14.dp))
+                    PrimaryButton("新建计划 →") { onEditPlan(newPlan()) }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton("自由训练", Modifier.weight(1f)) { onStartFree() }
+                    if (plan != null) {
+                        SecondaryButton("编辑计划", Modifier.weight(1f)) { onEditPlan(plan) }
+                    }
                 }
             }
         }
 
         Spacer(Modifier.height(14.dp))
-        val last = s.sessions.firstOrNull()
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Kicker("LAST · 上次")
-            Text(
-                if (last != null) "${formatTime(last.startedAtMs)} · ${formatDuration(last.elapsedMs)}" else "暂无记录",
-                color = GrayMuted,
-                fontSize = 9.sp
-            )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Kicker("WEEK · 本周安排")
+            Spacer(Modifier.weight(1f))
+            TextLink("编辑", Blue) { onOpenSchedule() }
+        }
+        Spacer(Modifier.height(8.dp))
+        CardBox(padding = 10) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                for (day in 1..7) {
+                    val slotCount = s.schedules.count { it.dayOfWeek == day }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            listOf("一", "二", "三", "四", "五", "六", "日")[day - 1],
+                            color = GrayMuted,
+                            fontSize = 8.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (day == todayDow) Blue else Color.Transparent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "${weekStart.plusDays((day - 1).toLong()).dayOfMonth}",
+                                color = if (day == todayDow) Color.White else GrayText,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            Modifier
+                                .size(4.dp)
+                                .clip(CircleShape)
+                                .background(if (slotCount > 0) Blue else Color(0xFFE5E7EB))
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        CardBox(padding = 12) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${week.count}", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
+                Spacer(Modifier.width(3.dp))
+                Text("次", color = GrayMuted, fontSize = 9.sp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "本周已完成 · ${week.totalText} · 平均 ${week.avgHr}",
+                    color = GrayText,
+                    fontSize = 9.sp,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
 
         if (s.error != null) {
@@ -763,6 +905,14 @@ private fun HomeScreen(
         }
 
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun PlanMiniStat(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(value, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
+        Text(label, color = GrayMuted, fontSize = 8.sp, modifier = Modifier.padding(top = 1.dp))
     }
 }
 
@@ -833,6 +983,116 @@ private fun WeekSparkline(values: List<Long>, modifier: Modifier) {
 // ------------------------------------------------------------------ training
 
 @Composable
+private fun SummaryScreen(
+    summary: SessionSummary,
+    session: Session?,
+    onDetail: () -> Unit,
+    onDone: () -> Unit
+) {
+    val scroll = rememberScrollState()
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(scroll)
+            .navigationBarsPadding()
+            .padding(horizontal = 22.dp)
+    ) {
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "✓  COMPLETE · 训练完成",
+                color = Color(0xFF15803D),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFFF0FDF4))
+                    .border(1.dp, Color(0xFFDCFCE7), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
+            )
+            Spacer(Modifier.weight(1f))
+            Text(formatTime(session?.startedAtMs ?: System.currentTimeMillis()), color = GrayMuted, fontSize = 9.sp)
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(summary.planName.ifBlank { "自由训练" }, color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
+        Text("本次训练成果", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 3.dp))
+        Spacer(Modifier.height(12.dp))
+        Text(formatDuration(summary.durationMs), color = Ink, fontSize = 44.sp, fontWeight = FontWeight.Bold, letterSpacing = (-2.4).sp)
+        Spacer(Modifier.height(14.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SummaryStat("训练时长", formatDuration(summary.activeMs), Modifier.weight(1f))
+            SummaryStat("休息总时长", formatDuration(summary.restMs), Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SummaryStat("平均心率", if (summary.avgHr > 0) "${summary.avgHr} BPM" else "--", Modifier.weight(1f))
+            SummaryStat("最高心率", if (summary.maxHr > 0) "${summary.maxHr} BPM" else "--", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SummaryStat("完成组数", "${summary.sets} / ${summary.planSets.coerceAtLeast(summary.sets)} 组", Modifier.weight(1f))
+            SummaryStat("动作", "${summary.exerciseCount} 个", Modifier.weight(1f))
+        }
+
+        if (session != null && session.hr.size >= 2) {
+            Spacer(Modifier.height(12.dp))
+            CardBox(padding = 12) {
+                Column {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Kicker("HEART RATE · 全程心率")
+                        Text("平均 ${summary.avgHr} · 最高 ${summary.maxHr}", color = GrayMuted, fontSize = 8.sp)
+                    }
+                    HrChart(session, Modifier.fillMaxWidth().height(78.dp).padding(top = 4.dp))
+                }
+            }
+        }
+
+        val exercises = session?.byExercise() ?: emptyList()
+        if (exercises.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            CardBox(padding = 12) {
+                Column {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Kicker("EXERCISES · 动作")
+                        Text("训练时长 ${formatDuration(summary.activeMs)}", color = GrayMuted, fontSize = 8.sp)
+                    }
+                    exercises.forEach { agg ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(agg.exerciseName, color = Ink, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text("${agg.sets} 组 · ${formatDuration(agg.activeMs)}", color = GrayText, fontSize = 9.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton("查看详情", Modifier.weight(1f), onDetail)
+            PrimaryButton("完成", Modifier.weight(1f)) { onDone() }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun SummaryStat(label: String, value: String, modifier: Modifier = Modifier) {
+    CardBox(modifier = modifier, padding = 10) {
+        Column {
+            Text(label, color = GrayMuted, fontSize = 8.sp)
+            Text(value, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 3.dp))
+        }
+    }
+}
+
+@Composable
 private fun TrainingScreen(
     s: UiState,
     engine: Engine,
@@ -840,7 +1100,15 @@ private fun TrainingScreen(
     onEndTraining: () -> Unit
 ) {
     val info = s.liveInfo ?: return
+    var previousPhase by remember { mutableStateOf<LivePhase?>(null) }
+    var restDoneBanner by remember { mutableStateOf(false) }
     LaunchedEffect(info.phase) {
+        if (previousPhase == LivePhase.REST && info.phase == LivePhase.READY) {
+            restDoneBanner = true
+            delay(2600)
+            restDoneBanner = false
+        }
+        previousPhase = info.phase
         if (info.phase == LivePhase.SUMMARY) engine.endSession()
     }
     val scroll = rememberScrollState()
@@ -855,11 +1123,36 @@ private fun TrainingScreen(
                 .padding(horizontal = 22.dp)
         ) {
         Spacer(Modifier.height(8.dp))
+        if (restDoneBanner) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Ink)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("≈", color = Color.White, fontSize = 14.sp)
+                Spacer(Modifier.width(7.dp))
+                Text("休息结束 · 开始下一组", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text("手机已震动", color = Color(0xFFD1D5DB), fontSize = 8.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Kicker("SESSION · 训练中", blue = true)
             BandLinkIndicator(s, compact = true) {
                 if (s.bleState !is BleState.Connected) engine.startScan(false)
             }
+        }
+        if (s.bleState !is BleState.Connected) {
+            Text(
+                "手环未连接 · 请在小米运动健康/手环设置中开启「心率广播」",
+                color = GrayMuted,
+                fontSize = 8.sp,
+                modifier = Modifier.padding(top = 4.dp)
+            )
         }
 
         Spacer(Modifier.height(12.dp))
@@ -878,6 +1171,14 @@ private fun TrainingScreen(
             fontSize = 9.sp,
             modifier = Modifier.padding(top = 3.dp)
         )
+        if (info.totalElapsedMs == 0L) {
+            Text(
+                "从第一次点击「开始本组」计时",
+                color = GrayMuted,
+                fontSize = 8.sp,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
 
         Spacer(Modifier.height(14.dp))
         CardBox(padding = 12) {
@@ -1254,6 +1555,258 @@ private fun TimelineLegend(color: Color, text: String) {
 }
 
 // ------------------------------------------------------------------ plans
+
+@Composable
+private fun ScheduleScreen(s: UiState, engine: Engine, onBack: () -> Unit) {
+    val scroll = rememberScrollState()
+    var editing by remember { mutableStateOf<ScheduleEntry?>(null) }
+    var addingDay by remember { mutableStateOf<Int?>(null) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(scroll)
+            .navigationBarsPadding()
+            .padding(horizontal = 22.dp)
+    ) {
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("‹ 返回", color = GrayText, fontSize = 11.sp, modifier = Modifier.clickable { onBack() })
+            Spacer(Modifier.weight(1f))
+            Kicker("WEEK · 周计划")
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("周计划", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
+        Text("每周重复 · 同一天可安排多个时间段", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 3.dp))
+        Spacer(Modifier.height(12.dp))
+
+        for (day in 1..7) {
+            val entries = s.schedules.filter { it.dayOfWeek == day }.sortedBy { it.startMinute }
+            if (day > 1) Spacer(Modifier.height(8.dp))
+            CardBox(padding = 12) {
+                Column {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[day - 1],
+                            color = Ink,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (entries.isEmpty()) "休息" else "${entries.size} 个时段", color = GrayMuted, fontSize = 8.sp)
+                        Spacer(Modifier.weight(1f))
+                        TextLink("＋ 添加", Blue) { addingDay = day }
+                    }
+                    if (entries.isEmpty()) {
+                        Text("今天不安排训练，恢复一下", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 7.dp))
+                    } else {
+                        entries.forEach { entry ->
+                            val planName = s.plans.firstOrNull { it.id == entry.planId }?.name ?: "计划已删除"
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 7.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Soft)
+                                    .padding(horizontal = 9.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(entry.timeText(), color = Blue, fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(78.dp))
+                                Text(planName, color = Ink, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text(
+                                    "编辑",
+                                    color = GrayText,
+                                    fontSize = 8.sp,
+                                    modifier = Modifier
+                                        .clickable { editing = entry }
+                                        .padding(horizontal = 5.dp, vertical = 3.dp)
+                                )
+                                Text(
+                                    "删除",
+                                    color = Color(0xFFDC2626),
+                                    fontSize = 8.sp,
+                                    modifier = Modifier
+                                        .clickable { engine.deleteSchedule(entry.id) }
+                                        .padding(horizontal = 5.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .border(1.dp, BlueSoft, RoundedCornerShape(14.dp))
+                .clickable { addingDay = LocalDate.now().dayOfWeek.value },
+            contentAlignment = Alignment.Center
+        ) {
+            Text("＋ 添加时段", color = Blue, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+
+    val editEntry = editing
+    if (addingDay != null || editEntry != null) {
+        ScheduleEditDialog(
+            initial = editEntry,
+            initialDay = addingDay ?: editEntry?.dayOfWeek ?: 1,
+            plans = s.plans,
+            onDismiss = { addingDay = null; editing = null },
+            onDelete = {
+                if (editEntry != null) engine.deleteSchedule(editEntry.id)
+                addingDay = null
+                editing = null
+            },
+            onSave = { entry ->
+                val without = s.schedules.filterNot { it.id == entry.id }
+                engine.saveSchedules(without + entry)
+                addingDay = null
+                editing = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun ScheduleEditDialog(
+    initial: ScheduleEntry?,
+    initialDay: Int,
+    plans: List<Plan>,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+    onSave: (ScheduleEntry) -> Unit
+) {
+    var day by remember(initial?.id, initialDay) { mutableStateOf(initial?.dayOfWeek ?: initialDay) }
+    var startText by remember(initial?.id) {
+        mutableStateOf(initial?.let { "%02d:%02d".format(it.startMinute / 60, it.startMinute % 60) } ?: "07:00")
+    }
+    var endText by remember(initial?.id) {
+        mutableStateOf(initial?.let { "%02d:%02d".format(it.endMinute / 60, it.endMinute % 60) } ?: "08:30")
+    }
+    var planId by remember(initial?.id) { mutableStateOf(initial?.planId ?: plans.firstOrNull()?.id ?: "") }
+    var error by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "添加训练时段" else "编辑训练时段", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                Kicker("星期")
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    (1..7).forEach { d ->
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (day == d) BluePale else Soft)
+                                .border(1.dp, if (day == d) BlueSoft else Line, RoundedCornerShape(8.dp))
+                                .clickable { day = d },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                listOf("一", "二", "三", "四", "五", "六", "日")[d - 1],
+                                color = if (day == d) Blue else GrayText,
+                                fontSize = 9.sp,
+                                fontWeight = if (day == d) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(9.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = startText,
+                        onValueChange = { startText = it.take(5) },
+                        label = { Text("开始 HH:mm", fontSize = 9.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp)
+                    )
+                    OutlinedTextField(
+                        value = endText,
+                        onValueChange = { endText = it.take(5) },
+                        label = { Text("结束 HH:mm", fontSize = 9.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp)
+                    )
+                }
+                Spacer(Modifier.height(9.dp))
+                Kicker("训练计划")
+                Spacer(Modifier.height(5.dp))
+                Column {
+                    plans.take(6).forEach { p ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (planId == p.id) BluePale else Color.Transparent)
+                                .clickable { planId = p.id }
+                                .padding(vertical = 8.dp, horizontal = 8.dp)
+                        ) {
+                            Text(p.name, color = Ink, fontSize = 11.sp, fontWeight = if (planId == p.id) FontWeight.Bold else FontWeight.Normal)
+                            if (planId == p.id) {
+                                Spacer(Modifier.weight(1f))
+                                Text("✓", color = Blue, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+                if (error.isNotEmpty()) {
+                    Text(error, color = Color(0xFFDC2626), fontSize = 9.sp, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val start = parseClock(startText)
+                val end = parseClock(endText)
+                when {
+                    start == null || end == null -> error = "时间格式应为 HH:mm"
+                    end <= start -> error = "结束时间必须晚于开始时间"
+                    planId.isBlank() -> error = "请选择训练计划"
+                    else -> onSave(
+                        ScheduleEntry(
+                            id = initial?.id ?: UUID.randomUUID().toString(),
+                            dayOfWeek = day,
+                            startMinute = start,
+                            endMinute = end,
+                            planId = planId
+                        )
+                    )
+                }
+            }) { Text("保存", color = Blue) }
+        },
+        dismissButton = {
+            Row {
+                if (initial != null) {
+                    TextButton(onClick = onDelete) { Text("删除", color = Color(0xFFDC2626)) }
+                }
+                TextButton(onClick = onDismiss) { Text("取消", color = GrayText) }
+            }
+        },
+        containerColor = Paper
+    )
+}
+
+private fun parseClock(text: String): Int? {
+    val parts = text.trim().split(":")
+    if (parts.size != 2) return null
+    val hour = parts[0].toIntOrNull() ?: return null
+    val minute = parts[1].toIntOrNull() ?: return null
+    if (hour !in 0..23 || minute !in 0..59) return null
+    return hour * 60 + minute
+}
 
 @Composable
 private fun PlansScreen(s: UiState, engine: Engine, onEdit: (Plan) -> Unit, onNew: () -> Unit) {
@@ -1793,10 +2346,10 @@ private fun DetailScreen(session: Session, onBack: () -> Unit, onExport: (Sessio
         CardBox(padding = 12) {
             Column {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Kicker("HEART RATE · 心率")
+                    Kicker("FULL SESSION · 全程心率")
                     Text("均 $avg · 峰 $peak", color = GrayMuted, fontSize = 9.sp)
                 }
-                HrChart(session, Modifier.fillMaxWidth().height(142.dp).padding(top = 8.dp))
+                SessionTimelineChart(session, Modifier.fillMaxWidth().height(246.dp).padding(top = 4.dp))
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Kicker("ZONES · 区间分布")
@@ -1866,6 +2419,119 @@ private fun DetailStat(label: String, value: String, modifier: Modifier) {
     Column(modifier.padding(12.dp)) {
         Text(label, color = GrayMuted, fontSize = 9.sp)
         Text(value, color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, modifier = Modifier.padding(top = 3.dp))
+    }
+}
+
+@Composable
+private fun SessionTimelineChart(session: Session, modifier: Modifier = Modifier) {
+    val palette = listOf(Blue, Color(0xFF0F766E), Color(0xFFB45309), Color(0xFF7C3AED))
+    val groups = remember(session) {
+        session.sets.groupBy { it.exerciseId }.values
+            .map { it.sortedBy { s -> s.startMs } }
+            .sortedBy { group -> group.first().startMs }
+    }
+    val hm = remember { java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.of("Asia/Shanghai")) }
+    val start = session.startedAtMs
+    val end = session.endedAtMs ?: (session.hr.lastOrNull()?.tMs ?: start + 1)
+    val span = (end - start).coerceAtLeast(1L)
+
+    Column(modifier) {
+        Canvas(Modifier.fillMaxWidth().weight(1f)) {
+            val left = 34.dp.toPx()
+            val right = size.width - 4.dp.toPx()
+            val top = 8.dp.toPx()
+            val bottom = size.height - 38.dp.toPx()
+            val minBpm = 60f
+            val maxBpm = maxOf(180, session.peakHr + 10).toFloat()
+            fun xAt(t: Long): Float = left + ((t - start).toFloat() / span) * (right - left)
+            fun yAt(bpm: Number): Float = bottom - ((bpm.toFloat() - minBpm) / (maxBpm - minBpm)) * (bottom - top)
+
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = Typeface.DEFAULT
+                color = GrayMuted.toArgb()
+                textSize = 7.dp.toPx()
+            }
+            fun text(value: String, x: Float, y: Float, color: Color = GrayMuted, size: Float = 7f, align: Paint.Align = Paint.Align.CENTER) {
+                paint.color = color.toArgb()
+                paint.textSize = size * density
+                paint.textAlign = align
+                drawContext.canvas.nativeCanvas.drawText(value, x, y, paint)
+            }
+
+            // y-grid
+            listOf(60, 90, 120, 150, 180).forEach { bpm ->
+                val y = yAt(bpm)
+                drawLine(Color(0xFFE5E7EB), Offset(left, y), Offset(right, y), 1f)
+                text("$bpm", left - 4.dp.toPx(), y + 2.5.dp.toPx(), GrayMuted, 7f, Paint.Align.RIGHT)
+            }
+
+            // action bands + set/rest structure
+            groups.forEachIndexed { index, group ->
+                val color = palette[index % palette.size]
+                val gStart = group.first().startMs
+                val gEnd = group.last().endMs
+                val x1 = xAt(gStart)
+                val x2 = xAt(gEnd)
+                drawRect(color.copy(alpha = 0.09f), Offset(x1, top), androidx.compose.ui.geometry.Size((x2 - x1).coerceAtLeast(1f), bottom - top))
+                var prevEnd = gStart
+                group.forEach { set ->
+                    if (set.startMs > prevEnd) {
+                        drawRect(Color.White.copy(alpha = 0.62f), Offset(xAt(prevEnd), top), androidx.compose.ui.geometry.Size((xAt(set.startMs) - xAt(prevEnd)).coerceAtLeast(1f), bottom - top))
+                    }
+                    drawLine(color.copy(alpha = 0.65f), Offset(xAt(set.startMs), top), Offset(xAt(set.startMs), bottom), 1.dp.toPx())
+                    drawLine(color, Offset(xAt(set.startMs), bottom - 6.dp.toPx()), Offset(xAt(set.startMs), bottom), 2.dp.toPx())
+                    prevEnd = set.endMs
+                }
+                drawLine(color.copy(alpha = 0.65f), Offset(x2, top), Offset(x2, bottom), 1.dp.toPx())
+            }
+
+            // x-axis time labels
+            drawLine(Color(0xFFCBD5E1), Offset(left, bottom), Offset(right, bottom), 1.dp.toPx())
+            text(hm.format(java.time.Instant.ofEpochMilli(start)), left, bottom + 12.dp.toPx(), GrayMuted, 7f, Paint.Align.LEFT)
+            text(hm.format(java.time.Instant.ofEpochMilli(end)), right, bottom + 12.dp.toPx(), GrayMuted, 7f, Paint.Align.RIGHT)
+
+            // HR curve
+            if (session.hr.size >= 2) {
+                val path = Path()
+                val raw = session.hr
+                val step = (raw.size / 500).coerceAtLeast(1)
+                val samples = if (step == 1) raw else raw.filterIndexed { i, _ -> i % step == 0 || i == raw.lastIndex }
+                samples.forEachIndexed { i, sample ->
+                    val x = xAt(sample.tMs)
+                    val y = yAt(sample.bpm)
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                drawPath(path, Ink, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+
+            // action labels under the axis
+            groups.forEachIndexed { index, group ->
+                val color = palette[index % palette.size]
+                val center = xAt((group.first().startMs + group.last().endMs) / 2)
+                val name = group.first().exerciseName
+                text(name, center, bottom + 24.dp.toPx(), color, 8f, Paint.Align.CENTER)
+            }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            groups.forEachIndexed { index, group ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).clip(RoundedCornerShape(2.dp)).background(palette[index % palette.size]))
+                    Spacer(Modifier.width(3.dp))
+                    Text(group.first().exerciseName, color = GrayText, fontSize = 7.sp)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(6.dp).clip(RoundedCornerShape(2.dp)).background(BluePale))
+                Spacer(Modifier.width(3.dp))
+                Text("组间休息", color = GrayText, fontSize = 7.sp)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(6.dp).clip(RoundedCornerShape(2.dp)).background(Ink))
+                Spacer(Modifier.width(3.dp))
+                Text("心率", color = GrayText, fontSize = 7.sp)
+            }
+        }
     }
 }
 

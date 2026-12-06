@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+*{box-sizing:border-box;-webkit-font-smoothing:antialiased;}
+html,body{margin:0;width:390px;height:560px;overflow:hidden;background:#F3F4F6;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:#0A0A0A;}
+.page{width:390px;height:560px;padding:18px 20px;}
+.top{display:flex;align-items:center;justify-content:space-between;font-size:9px;letter-spacing:1.2px;color:#9CA3AF;font-weight:700;}
+.top span{font-weight:400;letter-spacing:0;color:#9CA3AF;}
+.title{font-size:26px;font-weight:800;letter-spacing:-.8px;margin-top:10px;}
+.sub{font-size:10px;line-height:1.55;color:#6B7280;margin-top:5px;}
+.card{background:#fff;border:1px solid #E5E7EB;border-radius:22px;padding:14px 14px 12px;margin-top:14px;}
+.card-head{display:flex;justify-content:space-between;align-items:center;}
+.kicker{font-size:9px;letter-spacing:1.2px;color:#9CA3AF;font-weight:700;}
+.muted{font-size:8px;color:#9CA3AF;}
+.hr{width:100%;height:74px;display:block;margin-top:3px;}
+.hr-note{display:flex;justify-content:space-between;font-size:8px;color:#9CA3AF;margin-top:1px;}
+.actions-head{display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding-top:9px;border-top:1px solid #F1F5F9;}
+.track{display:flex;height:48px;margin-top:7px;border-radius:11px;background:#F8FAFC;padding:4px;gap:3px;}
+.group{display:flex;height:40px;padding:3px;border-radius:8px;gap:2px;}
+.group.blue{background:#DBEAFE;}
+.group.teal{background:#CCFBF1;}
+.group.amber{background:#FEF3C7;}
+.seg{display:flex;align-items:center;justify-content:center;border-radius:4px;font-size:8px;font-weight:700;min-width:0;}
+.seg.set{color:#fff;flex:1;}
+.seg.rest{flex:.55;font-size:6px;font-weight:600;}
+.blue .set{background:#2563EB;}
+.blue .rest{background:#EFF6FF;color:#60A5FA;border:1px dashed #BFDBFE;}
+.teal .set{background:#0F766E;}
+.teal .rest{background:#F0FDFA;color:#5EEAD4;border:1px dashed #99F6E4;}
+.amber .set{background:#B45309;}
+.amber .rest{background:#FFFBEB;color:#F59E0B;border:1px dashed #FDE68A;}
+.gap{display:flex;align-items:center;justify-content:center;font-size:6px;color:#9CA3AF;background:#E5E7EB;border-radius:4px;min-width:0;}
+.axis{display:flex;justify-content:space-between;font-size:7px;color:#9CA3AF;margin-top:3px;}
+.alabels{display:flex;margin-top:7px;gap:0;font-size:8px;color:#6B7280;}
+.alabels b{font-size:9px;color:#0A0A0A;}
+.alabels > div{overflow:hidden;white-space:nowrap;}
+.legend{display:flex;gap:10px;margin-top:10px;font-size:7px;color:#6B7280;flex-wrap:wrap;}
+.legend span{display:flex;align-items:center;gap:3px;}
+.legend i{width:7px;height:7px;border-radius:2px;display:inline-block;font-style:normal;}
+.summary{margin-top:9px;border-top:1px solid #F1F5F9;padding-top:5px;}
+.srow{display:flex;align-items:center;gap:7px;padding:5px 0;font-size:9px;color:#6B7280;}
+.srow .dot{width:7px;height:7px;border-radius:2px;flex:0 0 7px;}
+.srow .name{width:34px;font-weight:700;color:#0A0A0A;}
+.srow .desc{flex:1;}
+.srow .dur{font-weight:700;color:#0A0A0A;}
+.srow .pat{display:flex;gap:2px;margin-left:5px;}
+.srow .pat i{width:8px;height:8px;border-radius:2px;display:block;}
+.note{font-size:8px;color:#9CA3AF;line-height:1.5;margin-top:8px;padding:0 2px;}
+</style></head>
+<body>
+<div class="page">
+  <div class="top"><span>HISTORY · 全程时间轴</span><span>12月6日 · 力量训练</span></div>
+  <div class="title">动作合并时间轴</div>
+  <div class="sub">每个动作把多组和组间休息合并为一段（组-休-组-休-组），颜色区分动作。</div>
+
+  <div class="card">
+    <div class="card-head"><span class="kicker">HEART RATE · 全程心率</span><span class="muted">平均 132 · 最高 156</span></div>
+    <svg class="hr" viewBox="0 0 330 74" preserveAspectRatio="none">
+      <g stroke="#F1F5F9" stroke-width=".6"><path d="M0 18H330M0 37H330M0 56H330"/></g>
+      <path d="M0 58 C16 56,24 50,38 52 S58 40,74 45 S90 34,106 39 S126 26,142 34 S164 20,180 29 S200 16,218 25 S238 12,256 22 S274 16,292 20 S310 13,330 16"
+        fill="none" stroke="#0A0A0A" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="330" cy="16" r="2.5" fill="#2563EB"/>
+    </svg>
+    <div class="hr-note"><span>08:44 开始</span><span>09:26 结束 · 42:18</span></div>
+
+    <div class="actions-head"><span class="kicker">ACTIONS · 动作合并视图</span><span class="muted">实色=做组 · 浅色=组间休息</span></div>
+
+    <div class="track">
+      <div class="group blue" style="flex:33.3;">
+        <div class="seg set">1</div><div class="seg rest">休</div>
+        <div class="seg set">2</div><div class="seg rest">休</div>
+        <div class="seg set">3</div>
+      </div>
+      <div class="gap" style="flex:4.8;">休</div>
+      <div class="group teal" style="flex:33.3;">
+        <div class="seg set">1</div><div class="seg rest">休</div>
+        <div class="seg set">2</div><div class="seg rest">休</div>
+        <div class="seg set">3</div>
+      </div>
+      <div class="gap" style="flex:4.8;">休</div>
+      <div class="group amber" style="flex:23.8;">
+        <div class="seg set">1</div><div class="seg rest">休</div>
+        <div class="seg set">2</div><div class="seg rest">休</div>
+        <div class="seg set">3</div>
+      </div>
+    </div>
+
+    <div class="axis"><span>08:44</span><span>09:00</span><span>09:15</span><span>09:26</span></div>
+
+    <div class="alabels">
+      <div style="flex:33.3;"><b>深蹲</b> · 3 组</div>
+      <div style="flex:4.8;"></div>
+      <div style="flex:33.3;"><b>卧推</b> · 3 组</div>
+      <div style="flex:4.8;"></div>
+      <div style="flex:23.8;"><b>硬拉</b> · 3 组</div>
+    </div>
+
+    <div class="legend">
+      <span><i style="background:#2563EB;"></i>深蹲</span>
+      <span><i style="background:#0F766E;"></i>卧推</span>
+      <span><i style="background:#B45309;"></i>硬拉</span>
+      <span><i style="background:#F1F5F9;border:1px solid #DBEAFE;"></i>组间休息</span>
+      <span><i style="background:#E5E7EB;"></i>动作间休息</span>
+    </div>
+
+    <div class="summary">
+      <div class="srow">
+        <span class="dot" style="background:#2563EB;"></span><span class="name">深蹲</span>
+        <span class="desc">3 组 · 含组间休息</span><span class="dur">14:00</span>
+        <span class="pat"><i style="background:#2563EB;"></i><i style="background:#BFDBFE;"></i><i style="background:#2563EB;"></i><i style="background:#BFDBFE;"></i><i style="background:#2563EB;"></i></span>
+      </div>
+      <div class="srow">
+        <span class="dot" style="background:#0F766E;"></span><span class="name">卧推</span>
+        <span class="desc">3 组 · 含组间休息</span><span class="dur">14:00</span>
+        <span class="pat"><i style="background:#0F766E;"></i><i style="background:#99F6E4;"></i><i style="background:#0F766E;"></i><i style="background:#99F6E4;"></i><i style="background:#0F766E;"></i></span>
+      </div>
+      <div class="srow">
+        <span class="dot" style="background:#B45309;"></span><span class="name">硬拉</span>
+        <span class="desc">3 组 · 含组间休息</span><span class="dur">10:00</span>
+        <span class="pat"><i style="background:#B45309;"></i><i style="background:#FDE68A;"></i><i style="background:#B45309;"></i><i style="background:#FDE68A;"></i><i style="background:#B45309;"></i></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="note">横轴的一整段就是一个动作：多组连在一起，组间休息包在动作段内；动作之间用灰色分隔。</div>
+</div>
+</body></html>

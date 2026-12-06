@@ -54,6 +54,23 @@ data class Plan(
     val totalExercises: Int get() = exercises.size
 }
 
+/** 周计划中的一个时间段：星期 1=周一…7=周日，分钟从 0 点开始。 */
+data class ScheduleEntry(
+    val id: String,
+    val dayOfWeek: Int,
+    val startMinute: Int,
+    val endMinute: Int,
+    val planId: String
+) {
+    val dayLabel: String
+        get() = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+            .getOrElse((dayOfWeek - 1).coerceIn(0, 6)) { "周一" }
+
+    fun timeText(): String = "%02d:%02d–%02d:%02d".format(
+        startMinute / 60, startMinute % 60, endMinute / 60, endMinute % 60
+    )
+}
+
 /** 一次心率采样，tMs 为 epoch 毫秒。 */
 data class HrSample(val tMs: Long, val bpm: Int)
 

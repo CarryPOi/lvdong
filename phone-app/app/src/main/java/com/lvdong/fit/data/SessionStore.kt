@@ -7,6 +7,7 @@ import com.lvdong.fit.core.Plan
 import com.lvdong.fit.core.PlanExercise
 import com.lvdong.fit.core.PlanSet
 import com.lvdong.fit.core.Session
+import com.lvdong.fit.core.ScheduleEntry
 import java.io.File
 
 /** 训练记录存储：一次训练一个 JSON 文件，写入用临时文件 + rename 保证原子性。 */
@@ -80,7 +81,13 @@ class PlanStore(context: Context) {
 
     fun save(plans: List<Plan>) {
         val safe = if (plans.isEmpty()) defaultPlans() else plans
-        file.writeText(gson.toJson(safe), Charsets.UTF_8)
+        val tmp = File(file.parentFile, "plans.json.tmp")
+        tmp.writeText(gson.toJson(safe), Charsets.UTF_8)
+        if (file.exists()) file.delete()
+        if (!tmp.renameTo(file)) {
+            file.writeText(gson.toJson(safe), Charsets.UTF_8)
+            tmp.delete()
+        }
     }
 
     fun defaultPlans(): List<Plan> = listOf(
@@ -100,6 +107,35 @@ class PlanStore(context: Context) {
             )
         )
     )
+}
+
+/** 每周训练安排：schedules.json。 */
+class ScheduleStore(context: Context) {
+
+    private val file = File(context.filesDir, "schedules.json")
+    private val gson = GsonBuilder().create()
+
+    fun load(): List<ScheduleEntry> {
+        if (!file.exists()) return emptyList()
+        return try {
+            gson.fromJson(file.readText(Charsets.UTF_8), Array<ScheduleEntry>::class.java)
+                ?.filter { it.dayOfWeek in 1..7 && it.startMinute in 0..1439 && it.endMinute in 0..1440 }
+                ?.sortedWith(compareBy({ it.dayOfWeek }, { it.startMinute }))
+                ?: emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun save(entries: List<ScheduleEntry>) {
+        val tmp = File(file.parentFile, "schedules.json.tmp")
+        tmp.writeText(gson.toJson(entries), Charsets.UTF_8)
+        if (file.exists()) file.delete()
+        if (!tmp.renameTo(file)) {
+            file.writeText(gson.toJson(entries), Charsets.UTF_8)
+            tmp.delete()
+        }
+    }
 }
 
 /** 轻量设置项。 */

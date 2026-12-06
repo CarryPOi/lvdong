@@ -11,11 +11,11 @@
 
 | 文件 | SHA-256 |
 |---|---|
-| `dist/lvdong-phone.apk` | `4285BF3FB8A74C4DBB982ED1518A5610AA8AAB1D10146747ABD9D58A1BAEABBD` |
+| `dist/lvdong-phone.apk` | `4086FB05CFF72B39F49433FC8FFC8F91DC83B6D773DAB6B121519F34A6D6AA3C` |
 | `dist/com.lvdong.fit.rpk` | `32DE8CC36F63F6713A6EE2949BEC0B2F8A8AFE02AEA48187302E49BCC744BB38` |
 | `phone-app/app/libs/xms-wearable-lib_1.4_release.aar` | `9C40FD1C5409BB948523D503AF71E2978AE522C35636AFE7D64F474C0F6BC195` |
 
-> v1.6.0 新增：首页/训练页手环连接动画、侧滑返回保护、自定义动作名、训练主按钮与过渡动画、删除演示模式、浅色启动图标。
+> v1.7.0 新增：首页今日训练计划、周计划多时段、首组开始计时、休息自动结束+震动、训练成果页、历史全程动作色段图、通知栏新图标。
 > v1.5.0 起手机端支持应用内在线升级：默认读取 GitHub Releases 的 `latest/download/update.json`，
 > 下载后校验 SHA-256、包名、versionCode 与签名证书，再调起系统安装器。
 > 已发布：https://github.com/CarryPOi/lvdong/releases/tag/v1.6.0
