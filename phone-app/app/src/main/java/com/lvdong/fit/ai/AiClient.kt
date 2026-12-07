@@ -91,7 +91,15 @@ class AiClient {
         messages: List<ChatMessage>,
         temperature: Double,
         maxTokens: Int
-    ): String {
+    ): String = chatCompletion(config, messages, temperature, maxTokens).content
+
+    /** 与 chat 相同，但保留 finish_reason，便于识别「输出被截断」。 */
+    fun chatCompletion(
+        config: AiConfig,
+        messages: List<ChatMessage>,
+        temperature: Double,
+        maxTokens: Int
+    ): AiCompletion {
         val url = endpoint(config.baseUrl)
         requireAllowedUrl(url)
 
@@ -121,7 +129,7 @@ class AiClient {
             if (code !in 200..299) {
                 throw AiException(mapHttpError(code, text))
             }
-            return extractContent(text)
+            return parseCompletion(text)
         } finally {
             conn.disconnect()
         }
@@ -173,7 +181,8 @@ class AiClient {
         }
     }
 
-    private fun extractContent(raw: String): String {
+    /** 解析 chat/completions 响应；保留 finish_reason 供上层判断截断。 */
+    fun parseCompletion(raw: String): AiCompletion {
         val root = runCatching { JsonParser.parseString(raw) }.getOrNull()
             ?: throw AiException("AI 返回的不是有效 JSON")
         val choices = root.asJsonObject.getAsJsonArray("choices")
@@ -183,7 +192,10 @@ class AiClient {
         val message = first.getAsJsonObject("message")
         val content = message?.get("content")?.takeIf { !it.isJsonNull }?.asString
         if (content.isNullOrBlank()) throw AiException("AI 返回了空内容，请重试")
-        return content.trim()
+        val finishReason = runCatching {
+            first.get("finish_reason")?.takeIf { !it.isJsonNull }?.asString
+        }.getOrNull()
+        return AiCompletion(content = content.trim(), finishReason = finishReason)
     }
 
     private fun mapHttpError(code: Int, body: String): String {

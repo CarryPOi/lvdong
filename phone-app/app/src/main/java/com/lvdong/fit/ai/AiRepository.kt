@@ -116,7 +116,8 @@ class AiRepository private constructor(private val app: Application) {
                 block()
             } catch (t: Throwable) {
                 _state.value = AiUiState.Failed(
-                    if (t is AiException) t.message ?: "AI 请求失败" else client.friendlyError(t)
+                    message = if (t is AiException) t.message ?: "AI 请求失败" else client.friendlyError(t),
+                    raw = (t as? AiException)?.raw
                 )
             }
         }
@@ -135,15 +136,32 @@ class AiRepository private constructor(private val app: Application) {
                 ChatMessage("system", CoachPrompt.system(app, AiMode.PLAN)),
                 ChatMessage("user", CoachPrompt.planUserMessage(input) + wrapData(userData))
             )
-            val text = client.chat(currentConfig(), messages, 0.2, 1600)
-            val batch = AiPlanParser.parseBatch(
-                raw = text,
-                availableExercises = availableExercises,
-                allowedDays = input.days,
-                durationMin = input.durationMin,
-                preferredStartMinute = ScheduleRules.parseClock(input.startTime),
-                existingSchedule = existingSchedule
-            )
+            val config = currentConfig()
+            val first = client.chatCompletion(config, messages, 0.2, 4096)
+            val completion = if (first.finishReason == "length") {
+                // 计划 JSON 被输出上限截断：提高上限重试一次
+                client.chatCompletion(config, messages, 0.2, 8192)
+            } else {
+                first
+            }
+            if (completion.finishReason == "length") {
+                throw AiException(
+                    "AI 输出被截断：计划内容太长。请把「计划套数」调小、减少动作，或换输出上限更大的模型。",
+                    completion.content
+                )
+            }
+            val batch = try {
+                AiPlanParser.parseBatch(
+                    raw = completion.content,
+                    availableExercises = availableExercises,
+                    allowedDays = input.days,
+                    durationMin = input.durationMin,
+                    preferredStartMinute = ScheduleRules.parseClock(input.startTime),
+                    existingSchedule = existingSchedule
+                )
+            } catch (e: AiException) {
+                throw AiException(e.message ?: "AI 返回的计划无法解析", completion.content)
+            }
             _state.value = AiUiState.PlanReady(batch)
         }
     }

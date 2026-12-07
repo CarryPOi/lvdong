@@ -830,7 +830,28 @@ private fun ErrorCard(message: String, onRetry: () -> Unit) {
 private fun AiStateHint(aiState: AiUiState) {
     when (aiState) {
         is AiUiState.Working -> Text("生成中，请稍等…", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 8.dp))
-        is AiUiState.Failed -> Text(aiState.message, color = Color(0xFFDC2626), fontSize = 9.sp, modifier = Modifier.padding(top = 8.dp))
+        is AiUiState.Failed -> Column(Modifier.padding(top = 8.dp)) {
+            Text(aiState.message, color = Color(0xFFDC2626), fontSize = 9.sp, lineHeight = 14.sp)
+            val raw = aiState.raw
+            if (!raw.isNullOrBlank()) {
+                var expanded by remember(aiState) { mutableStateOf(false) }
+                Spacer(Modifier.height(4.dp))
+                TextLink(if (expanded) "收起 AI 原始返回" else "查看 AI 原始返回", GrayText) { expanded = !expanded }
+                if (expanded) {
+                    Text(
+                        raw.take(2000),
+                        color = GrayMuted,
+                        fontSize = 8.sp,
+                        lineHeight = 12.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .background(Soft)
+                            .padding(8.dp)
+                    )
+                }
+            }
+        }
         else -> Unit
     }
 }

@@ -45,15 +45,22 @@ data class AiPlanBatch(
     val warnings: List<String> = emptyList()
 )
 
+/** 一次补全的原始结果，含是否被服务端截断。 */
+data class AiCompletion(
+    val content: String,
+    /** OpenAI 兼容字段：stop / length / content_filter 等，可能为空。 */
+    val finishReason: String?
+)
+
 /** AI 页可观察状态。 */
 sealed interface AiUiState {
     data object Idle : AiUiState
     data object Working : AiUiState
-    data class Failed(val message: String) : AiUiState
+    data class Failed(val message: String, val raw: String? = null) : AiUiState
     data class PlanReady(val batch: AiPlanBatch) : AiUiState
     data class TextReady(val mode: AiMode, val text: String) : AiUiState
     data class TestResult(val ok: Boolean, val message: String) : AiUiState
 }
 
-/** 网络/配置类错误，message 已经是可直接展示的中文。 */
-class AiException(message: String) : Exception(message)
+/** 网络/配置类错误，message 已经是可直接展示的中文；raw 用于排查模型原始输出。 */
+class AiException(message: String, val raw: String? = null) : Exception(message)

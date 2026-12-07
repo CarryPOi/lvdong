@@ -50,12 +50,23 @@ object AiPlanParser {
     ): AiPlanBatch {
         val json = extractJson(raw)
         val root = runCatching { JsonParser.parseString(json).asJsonObject }
-            .getOrElse { throw AiException("AI 返回的计划无法解析，请重新生成") }
+            .getOrElse {
+                if (!isBalanced(json)) {
+                    throw AiException("AI 返回的 JSON 不完整（可能被截断），请重试或减少计划内容", raw)
+                }
+                throw AiException("AI 返回的计划 JSON 格式不正确，请重试", raw)
+            }
 
         val warnings = mutableListOf<String>()
         val results = mutableListOf<AiPlanResult>()
 
-        val plansArray = root.get("plans")?.takeIf { it.isJsonArray }?.asJsonArray
+        val plansNode = root.get("plans")
+        val plansArray = when {
+            plansNode == null || plansNode.isJsonNull -> null
+            plansNode.isJsonArray -> plansNode.asJsonArray
+            plansNode.isJsonObject -> JsonArray().apply { add(plansNode) }
+            else -> null
+        }
         val safeDuration = durationMin.coerceIn(10, 180)
 
         if (plansArray != null) {
@@ -89,12 +100,42 @@ object AiPlanParser {
         return AiPlanBatch(plans = results, warnings = warnings)
     }
 
-    /** 剥离 ```json 围栏，取第一个 { 到最后一个 }。 */
+    /** 剥离 BOM/零宽字符与 ```json 围栏，取第一个 { 到最后一个 }。 */
     fun extractJson(raw: String): String {
-        val start = raw.indexOf('{')
-        val end = raw.lastIndexOf('}')
-        if (start < 0 || end <= start) throw AiException("AI 返回的内容不是计划 JSON，请重新生成")
-        return raw.substring(start, end + 1)
+        val cleaned = raw
+            .replace("\uFEFF", "")
+            .replace("\u200B", "")
+            .trim()
+        val start = cleaned.indexOf('{')
+        val end = cleaned.lastIndexOf('}')
+        if (start < 0 || end <= start) throw AiException("AI 返回的内容不是计划 JSON，请重新生成", raw)
+        return cleaned.substring(start, end + 1)
+    }
+
+    /** 检查 {} / [] 是否配对（忽略字符串内的括号与转义）。 */
+    fun isBalanced(json: String): Boolean {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (c in json) {
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    c == '\\' -> escaped = true
+                    c == '"' -> inString = false
+                }
+                continue
+            }
+            when (c) {
+                '"' -> inString = true
+                '{', '[' -> depth++
+                '}', ']' -> {
+                    depth--
+                    if (depth < 0) return false
+                }
+            }
+        }
+        return depth == 0 && !inString
     }
 
     private fun parseOne(
@@ -109,7 +150,7 @@ object AiPlanParser {
         val defaultRest = clampRest(obj.optInt("defaultRestSeconds", 90))
 
         val exercises = mutableListOf<PlanExercise>()
-        obj.getAsJsonArray("exercises")?.take(MAX_EXERCISES_PER_PLAN)?.forEach { element ->
+        exerciseArray(obj)?.take(MAX_EXERCISES_PER_PLAN)?.forEach { element ->
             parseExercise(element, available)?.let { exercises.add(it) }
         }
         if (exercises.isEmpty()) return null
@@ -137,13 +178,33 @@ object AiPlanParser {
         if (name.isBlank()) return null
 
         val sets = mutableListOf<PlanSet>()
-        obj.getAsJsonArray("sets")?.take(MAX_SETS_PER_EXERCISE)?.forEach { setElement ->
+        obj.get("sets")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?.take(MAX_SETS_PER_EXERCISE)
+            ?.forEach { setElement ->
             val setObj = setElement.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
             val reps = setObj.optInt("reps", 0).coerceIn(0, 100)
             val weight = setObj.optDouble("weightKg", 0.0).coerceIn(0.0, 500.0)
             val duration = setObj.optInt("durationSec", 0).coerceIn(0, 3600)
             if (reps == 0 && weight == 0.0 && duration == 0) return@forEach
             sets.add(PlanSet(reps = reps, weightKg = weight, durationSec = duration))
+        }
+        if (sets.isEmpty()) {
+            // 兜底：模型把组数写成 "4×7" / "4x7" 字符串时，展开成 4 个 7 次的 set
+            val spec = listOf("sets", "次数", "reps", "组数")
+                .asSequence()
+                .mapNotNull { key ->
+                    runCatching {
+                        obj.get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                            ?.asString
+                    }.getOrNull()
+                }
+                .firstOrNull()
+            val match = spec?.let { Regex("(\\d+)\\s*[×xX*]\\s*(\\d+)").find(it) }
+            if (match != null) {
+                val groupCount = match.groupValues[1].toInt().coerceIn(1, MAX_SETS_PER_EXERCISE)
+                val reps = match.groupValues[2].toInt().coerceIn(1, 100)
+                repeat(groupCount) { sets.add(PlanSet(reps = reps)) }
+            }
         }
         if (sets.isEmpty()) return null
 
@@ -165,7 +226,7 @@ object AiPlanParser {
         warnings: MutableList<String>
     ): List<ScheduleDraft> {
         val parsed = mutableListOf<ScheduleDraft>()
-        root.getAsJsonArray("weeklySchedule")?.take(7)?.forEach { element ->
+        root.get("weeklySchedule")?.takeIf { it.isJsonArray }?.asJsonArray?.take(7)?.forEach { element ->
             val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
             val day = obj.optInt("dayOfWeek", 0)
             if (day !in 1..7) return@forEach
@@ -280,6 +341,12 @@ object AiPlanParser {
     }
 
     private fun clampRest(value: Int): Int = if (value <= 0) 0 else value.coerceIn(10, 600)
+
+    private fun exerciseArray(obj: JsonObject): JsonArray? {
+        val primary = obj.get("exercises")?.takeIf { it.isJsonArray }?.asJsonArray
+        if (primary != null) return primary
+        return obj.get("actions")?.takeIf { it.isJsonArray }?.asJsonArray
+    }
 
     private fun JsonObject.optString(key: String): String {
         val element = get(key) ?: return ""
