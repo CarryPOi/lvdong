@@ -12,7 +12,7 @@
 | 文件 | SHA-256 |
 |---|---|
 | `dist/lvdong-phone.apk` | `BAF04305B4986DA8499EDB84EE90FD98201ACF9618F1A9792E0AD5A8BE83C548` |
-| GitHub Release `lvdong-1.10.1.apk` | 由 CI 构建，见 Release 页面与 `update.json` |
+| GitHub Release `lvdong-1.10.1.apk` | `E9EA063062F19BA1D53242E0258D6B4EE5ED24D05DA6190BD0649FEC0D49B543` |
 | `dist/com.lvdong.fit.rpk` | `32DE8CC36F63F6713A6EE2949BEC0B2F8A8AFE02AEA48187302E49BCC744BB38` |
 
 > v1.10.1 优化：设备兼容性文案去小米化、显示已连接设备名、设置页「支持哪些设备？」说明、README 设备与平台支持。
