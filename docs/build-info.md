@@ -12,7 +12,7 @@
 | 文件 | SHA-256 |
 |---|---|
 | `dist/lvdong-phone.apk` | `67A72877F5E42DD506369A7A21138C614DC388B09EA3BD509F023ACACAC7EB15` |
-| GitHub Release `lvdong-1.10.2.apk` | 由 CI 构建，见 Release 页面与 `update.json` |
+| GitHub Release `lvdong-1.10.2.apk` | `333DDE9695163282D0951558F057D807FC731EF80EB5F7DC8851E40180227C69` |
 | `dist/com.lvdong.fit.rpk` | `32DE8CC36F63F6713A6EE2949BEC0B2F8A8AFE02AEA48187302E49BCC744BB38` |
 
 > v1.10.2 修复：AI 计划输出上限过低导致「无法解析」；提高输出预算、截断自动重试一次、明确提示；解析器兼容 BOM/围栏/单对象/`4×7` 简写，失败可查看原始返回。
