@@ -12,7 +12,7 @@
 | 文件 | SHA-256 |
 |---|---|
 | `dist/lvdong-phone.apk` | `C8CBBC86AF9C4B962D2D11EE6E9E2F6E26EA3293AEC192779E6619CB4CAECE36` |
-| GitHub Release `lvdong-1.10.0.apk` | 由 CI 构建，见 Release 页面与 `update.json` |
+| GitHub Release `lvdong-1.10.0.apk` | `D737E67862510CAD2550C96E53520DF9F6E6A3D3BA1DE82A2860A24D45846BDD` |
 | `dist/com.lvdong.fit.rpk` | `32DE8CC36F63F6713A6EE2949BEC0B2F8A8AFE02AEA48187302E49BCC744BB38` |
 
 > v1.10.0 新增：冷启动进场动画；心率公式计算（Keytel 卡路里、区间时长、有效训练、每周消耗）；
