@@ -611,10 +611,10 @@ private fun BandLinkIndicator(s: UiState, compact: Boolean = false, onClick: () 
     }
     val subtitle = when {
         connected && s.hr > 0 -> "${s.hr} BPM"
-        connected -> "心率广播"
-        busy -> "请保持手环靠近手机"
+        connected -> s.hrDeviceName.ifBlank { "心率广播" }
+        busy -> "请保持设备靠近手机"
         failed -> "点击重试"
-        else -> "小米手环 9"
+        else -> "心率设备"
     }
     Row(
         Modifier
@@ -712,7 +712,7 @@ private fun HomeScreen(
                 }
                 if (!connected) {
                     Text(
-                        "请在手环设置中开启心率广播",
+                        "请在设备设置中开启心率广播（支持标准 BLE 心率服务的设备）",
                         color = GrayMuted,
                         fontSize = 8.sp,
                         modifier = Modifier.padding(start = 33.dp, top = 4.dp)
@@ -1172,7 +1172,7 @@ private fun TrainingScreen(
         }
         if (s.bleState !is BleState.Connected) {
             Text(
-                "手环未连接 · 请在小米运动健康/手环设置中开启「心率广播」",
+                "心率未连接 · 请在设备设置中开启「心率广播」；小米手环需保持小米运动健康连接",
                 color = GrayMuted,
                 fontSize = 8.sp,
                 modifier = Modifier.padding(top = 4.dp)
@@ -2816,6 +2816,7 @@ private fun SettingsScreen(
     var confirmClear by remember { mutableStateOf(false) }
     var showFeedbackFallback by remember { mutableStateOf(false) }
     var showHrDialog by remember { mutableStateOf(false) }
+    var showHrHelp by remember { mutableStateOf(false) }
     var showUpdateSource by remember { mutableStateOf(false) }
     var sourceDraft by remember { mutableStateOf("") }
     val updateManager = remember { UpdateManager.get() }
@@ -2982,7 +2983,14 @@ private fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                Text("请在手环设置中开启「心率广播」", color = GrayMuted, fontSize = 8.sp)
+                Text(
+                    "支持标准 BLE 心率广播（0x180D）的设备；小米手环需在小米运动健康中开启「心率广播」",
+                    color = GrayMuted,
+                    fontSize = 8.sp,
+                    lineHeight = 12.sp
+                )
+                Spacer(Modifier.height(5.dp))
+                TextLink("支持哪些设备？", Blue) { showHrHelp = true }
             }
         }
 
@@ -3298,6 +3306,47 @@ private fun SettingsScreen(
                 engine.setMaxHr(it)
                 showHrDialog = false
             }
+        )
+    }
+
+    if (showHrHelp) {
+        AlertDialog(
+            onDismissRequest = { showHrHelp = false },
+            title = { Text("支持哪些设备？", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text("可以连接", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    listOf(
+                        "任何广播标准 BLE 心率服务（0x180D）的设备",
+                        "小米手环（在小米运动健康里开启「心率广播」）",
+                        "部分手表、心率胸带（如 Polar 等）"
+                    ).forEach { line ->
+                        Text("· $line", color = GrayText, fontSize = 9.sp, lineHeight = 15.sp)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("不能连接", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    listOf(
+                        "使用厂商私有协议、不广播标准心率服务的设备",
+                        "Apple Watch（不向第三方 App 广播标准 BLE 心率）",
+                        "没有开启「心率广播 / 广播心率」的设备"
+                    ).forEach { line ->
+                        Text("· $line", color = GrayText, fontSize = 9.sp, lineHeight = 15.sp)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "不同品牌开启方式不同，通常在设备的「设置 → 心率广播 / 广播心率」。本 App 目前仅支持 Android。",
+                        color = GrayMuted,
+                        fontSize = 8.sp,
+                        lineHeight = 13.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHrHelp = false }) { Text("知道了", color = Blue) }
+            },
+            containerColor = Paper
         )
     }
 

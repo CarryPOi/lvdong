@@ -27,10 +27,11 @@ import java.util.UUID
 /**
  * 标准 BLE 心率采集客户端。
  *
- * 数据源是小米手环9 的官方「心率广播」：手环作为外设广播 GATT 服务 0x180D，
+ * 数据源是设备的「心率广播」：设备作为外设广播 GATT 服务 0x180D，
  * 特征 0x2A37 以 notify 推送心率。手机作为 central 连接并订阅。
+ * 不绑定品牌：任何广播标准心率服务的设备都可连接（当前实测小米手环 9）。
  *
- * 若扫描不到心率服务，说明手环没有开启「心率广播」或固件版本过低。
+ * 若扫描不到心率服务，说明设备没有开启「心率广播」或使用了私有协议。
  */
 class HeartRateClient(
     private val context: Context,
@@ -102,7 +103,7 @@ class HeartRateClient(
             val ch = service?.getCharacteristic(HR_MEASUREMENT)
             if (ch == null) {
                 main.post {
-                    listener.onState(BleState.Failed("未找到心率服务：请在手环「设置」里开启心率广播"))
+                    listener.onState(BleState.Failed("未找到心率服务：请在设备设置中开启心率广播"))
                 }
                 return
             }
@@ -240,7 +241,7 @@ class HeartRateClient(
                 main.postDelayed({ if (!manualClose) startScan(broad = true) }, 800)
             } else if (found.isEmpty()) {
                 listener.onState(
-                    BleState.Failed("没找到手环心率广播：请开启手环「设置 → 心率广播」，并保持小米运动健康已连接")
+                    BleState.Failed("没找到心率广播设备：请开启设备的「心率广播」，小米手环需保持小米运动健康连接")
                 )
             } else {
                 listener.onState(BleState.Idle)

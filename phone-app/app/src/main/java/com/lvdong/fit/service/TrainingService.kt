@@ -65,8 +65,8 @@ class TrainingService : Service() {
                 val text = when {
                     s.sessionActive && s.hr > 0 -> "${s.exerciseName} · ${s.hr} BPM"
                     s.sessionActive -> "${s.exerciseName} · 等待心率"
-                    s.hr > 0 -> "手环已连接 · ${s.hr} BPM"
-                    else -> "请在手环设置开启心率广播"
+                    s.hr > 0 -> "心率设备已连接 · ${s.hr} BPM"
+                    else -> "请在设备设置开启心率广播"
                 }
                 manager.notify(
                     NOTIF_ID,

@@ -89,6 +89,7 @@ data class LiveUi(
 data class UiState(
     val bleState: BleState = BleState.Idle,
     val devices: List<BleDevice> = emptyList(),
+    val hrDeviceName: String = "",
     val hr: Int = 0,
     val zone: Zone = Zone.REST,
     val hrHistory: List<Int> = emptyList(),
@@ -294,6 +295,7 @@ class Engine private constructor(private val app: Application) {
             restTone = settings.restTone,
             restAlertStrength = settings.restAlertStrength,
             restCountdown = settings.restCountdown,
+            hrDeviceName = settings.lastDeviceName,
             bodyProfile = bodyData.profile,
             bodyRecords = bodyData.records,
             aiConsent = settings.aiConsent
@@ -899,6 +901,11 @@ class Engine private constructor(private val app: Application) {
 
     fun connectHr(address: String) {
         settings.lastDeviceAddress = address
+        val name = _state.value.devices.firstOrNull { it.address == address }?.name.orEmpty()
+        if (name.isNotBlank()) {
+            settings.lastDeviceName = name
+            _state.update { it.copy(hrDeviceName = name) }
+        }
         hrClient?.connect(address)
     }
 

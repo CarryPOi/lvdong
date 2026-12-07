@@ -181,6 +181,10 @@ class Settings(context: Context) {
         get() = sp.getString("last_device", null)
         set(value) = sp.edit().putString("last_device", value).apply()
 
+    var lastDeviceName: String
+        get() = sp.getString("last_device_name", "") ?: ""
+        set(value) = sp.edit().putString("last_device_name", value).apply()
+
     var activePlanId: String
         get() = sp.getString("active_plan", "default") ?: "default"
         set(value) = sp.edit().putString("active_plan", value).apply()
