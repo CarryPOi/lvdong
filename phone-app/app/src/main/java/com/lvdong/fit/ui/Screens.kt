@@ -3,6 +3,7 @@ package com.lvdong.fit.ui
 import android.app.Activity
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -56,6 +57,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -93,6 +95,9 @@ import android.provider.Settings as AndroidSettings
 import com.lvdong.fit.BuildConfig
 import com.lvdong.fit.ai.AiMode
 import com.lvdong.fit.ble.BleState
+import com.lvdong.fit.core.BodyProfile
+import com.lvdong.fit.core.BodyRecord
+import com.lvdong.fit.core.Energy
 import com.lvdong.fit.core.Exercise
 import com.lvdong.fit.core.Plan
 import com.lvdong.fit.core.PlanExercise
@@ -106,6 +111,7 @@ import com.lvdong.fit.core.Zone
 import com.lvdong.fit.data.Engine
 import com.lvdong.fit.data.LivePhase
 import com.lvdong.fit.data.LiveUi
+import com.lvdong.fit.data.RestAlerts
 import com.lvdong.fit.data.Stats
 import com.lvdong.fit.data.UiState
 import com.lvdong.fit.update.UpdateManager
@@ -154,6 +160,17 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
     var confirmExit by remember { mutableStateOf(false) }
     var confirmEndTraining by remember { mutableStateOf(false) }
     val context = LocalContext.current
+
+    // 训练/休息期间保持屏幕常亮，结束后恢复系统熄屏
+    val activity = context as? Activity
+    DisposableEffect(s.sessionActive) {
+        if (s.sessionActive) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
 
     LaunchedEffect(s.lastSummary?.sessionId) {
         if (s.lastSummary != null && !s.sessionActive) summaryOpen = true
@@ -274,6 +291,8 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
                         if (viewing != null) {
                             DetailScreen(
                                 session = viewing,
+                                profile = s.bodyProfile,
+                                bodyRecords = s.bodyRecords,
                                 onBack = { detailId = null },
                                 onExport = { onExportCsv("律动-${formatTime(it.startedAtMs)}.csv", engine.sessionCsv(it)) },
                                 onDelete = {
@@ -293,6 +312,8 @@ fun LvdongRoot(engine: Engine, onExportCsv: (String, String) -> Unit) {
                             SummaryScreen(
                                 summary = summary,
                                 session = s.sessions.firstOrNull { it.id == summary.sessionId },
+                                profile = s.bodyProfile,
+                                bodyRecords = s.bodyRecords,
                                 onDetail = {
                                     val target = s.sessions.firstOrNull { it.id == summary.sessionId }
                                     summaryOpen = false
@@ -934,10 +955,15 @@ private fun WeekSparkline(values: List<Long>, modifier: Modifier) {
 private fun SummaryScreen(
     summary: SessionSummary,
     session: Session?,
+    profile: BodyProfile,
+    bodyRecords: List<BodyRecord>,
     onDetail: () -> Unit,
     onAnalyze: () -> Unit,
     onDone: () -> Unit
 ) {
+    val energy = session?.let {
+        Energy.estimate(it, profile, Energy.weightFor(it.startedAtMs, bodyRecords))
+    }
     val scroll = rememberScrollState()
     Column(
         Modifier
@@ -997,6 +1023,28 @@ private fun SummaryScreen(
                     if (best > 0) "${best.toInt()} kg" else "—"
                 } ?: "—",
                 Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SummaryStat(
+                "卡路里估算",
+                energy?.let { "${it.kcal} kcal" } ?: "—",
+                Modifier.weight(1f)
+            )
+            SummaryStat(
+                "有效训练（Z2+）",
+                energy?.let { formatShortDuration(it.effectiveMs) } ?: "—",
+                Modifier.weight(1f)
+            )
+        }
+        if (energy == null) {
+            Text(
+                "完善身体档案并连接手环后可估算卡路里",
+                color = GrayMuted,
+                fontSize = 8.sp,
+                modifier = Modifier.padding(top = 5.dp)
             )
         }
 
@@ -1172,7 +1220,7 @@ private fun TrainingScreen(
                     Spacer(Modifier.width(3.dp))
                     Text("BPM", color = GrayMuted, fontSize = 9.sp)
                     Spacer(Modifier.width(7.dp))
-                    ZonePill(s.zone)
+                    ZonePill(s.zone, s.maxHr)
                 }
                 EcgTrace(
                     bpm = s.hr,
@@ -1433,10 +1481,12 @@ private fun TrainingScreen(
 }
 
 @Composable
-private fun ZonePill(zone: Zone) {
+private fun ZonePill(zone: Zone, maxHr: Int) {
     val color = zoneTextColor(zone)
+    val range = zone.bpmRange(maxHr)
+    val text = if (range.isEmpty()) zone.label else "${zone.label} ${range.first}–${range.last}"
     Text(
-        zone.label,
+        text,
         color = color,
         fontSize = 9.sp,
         fontWeight = FontWeight.Bold,
@@ -1445,6 +1495,15 @@ private fun ZonePill(zone: Zone) {
             .background(color.copy(alpha = 0.09f))
             .padding(horizontal = 9.dp, vertical = 4.dp)
     )
+}
+
+private fun zonePurpose(zone: Zone): String = when (zone) {
+    Zone.Z1 -> "恢复/热身"
+    Zone.Z2 -> "耐力基础，能说话"
+    Zone.Z3 -> "提升心肺，呼吸变深"
+    Zone.Z4 -> "乳酸阈值，只能说短句"
+    Zone.Z5 -> "短间歇/冲刺，慎用"
+    Zone.REST -> ""
 }
 
 private fun zoneTextColor(zone: Zone): Color = when (zone) {
@@ -2284,11 +2343,16 @@ private fun ExerciseEditorCard(exercise: PlanExercise, onChange: (PlanExercise) 
 @Composable
 private fun DetailScreen(
     session: Session,
+    profile: BodyProfile,
+    bodyRecords: List<BodyRecord>,
     onBack: () -> Unit,
     onExport: (Session) -> Unit,
     onDelete: (Session) -> Unit,
     onAnalyze: () -> Unit
 ) {
+    val energy = remember(session, profile, bodyRecords) {
+        Energy.estimate(session, profile, Energy.weightFor(session.startedAtMs, bodyRecords))
+    }
     val scroll = rememberScrollState()
     val avg = session.avgHr
     val peak = session.peakHr
@@ -2365,6 +2429,53 @@ private fun DetailScreen(
                     Text("组 / 休息已标注", color = GrayMuted, fontSize = 8.sp)
                 }
                 ZoneDistribution(session)
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        CardBox(padding = 12) {
+            Column {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Kicker("ENERGY · 能量与强度")
+                    Spacer(Modifier.weight(1f))
+                    Text("按心率估算", color = GrayMuted, fontSize = 8.sp)
+                }
+                if (energy == null) {
+                    Text(
+                        if (session.hr.size < 2) "这次训练没有心率数据，无法估算卡路里"
+                        else "完善身体档案（身高/年龄/性别）并记录体重后可估算卡路里",
+                        color = GrayMuted,
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                } else {
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text("${energy.kcal}", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
+                        Text("kcal", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(start = 3.dp, bottom = 5.dp))
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "有效训练 ${formatShortDuration(energy.effectiveMs)}",
+                            color = TextSecondary,
+                            fontSize = 9.sp,
+                            modifier = Modifier.padding(bottom = 5.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    listOf(Zone.Z1, Zone.Z2, Zone.Z3, Zone.Z4, Zone.Z5).forEach { zone ->
+                        val ms = energy.zoneMs[zone] ?: 0L
+                        val minutes = (ms / 60_000L)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(zoneTextColor(zone)))
+                            Spacer(Modifier.width(6.dp))
+                            Text(zone.label, color = Ink, fontSize = 9.sp, modifier = Modifier.width(34.dp))
+                            Text(zone.rangeText(session.maxHr), color = GrayMuted, fontSize = 8.sp, modifier = Modifier.weight(1f))
+                            Text("$minutes 分", color = GrayText, fontSize = 9.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text("心率公式为估算值，力量训练含休息时可能有偏差，仅供参考", color = GrayMuted, fontSize = 8.sp)
+                }
             }
         }
 
@@ -2704,6 +2815,7 @@ private fun SettingsScreen(
 ) {
     var confirmClear by remember { mutableStateOf(false) }
     var showFeedbackFallback by remember { mutableStateOf(false) }
+    var showHrDialog by remember { mutableStateOf(false) }
     var showUpdateSource by remember { mutableStateOf(false) }
     var sourceDraft by remember { mutableStateOf("") }
     val updateManager = remember { UpdateManager.get() }
@@ -2723,21 +2835,58 @@ private fun SettingsScreen(
         CardBox(padding = 12) {
             Column {
                 Text("心率区间", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("最大心率", color = Ink, fontSize = 11.sp)
-                    Text("按年龄估算", color = GrayMuted, fontSize = 9.sp)
-                }
+                Text(
+                    "用最大心率把心率分成 5 档，训练时按档位判断强度。数值只是参考，不是医疗指标。",
+                    color = GrayMuted,
+                    fontSize = 9.sp,
+                    lineHeight = 14.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
                 Row(
                     Modifier.fillMaxWidth().padding(top = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    Text("最大心率", color = Ink, fontSize = 11.sp)
+                    TextLink("按年龄估算", Blue) { showHrDialog = true }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     SmallButton("−") { engine.setMaxHr((s.maxHr - 5).coerceAtLeast(120)) }
-                    Text("${s.maxHr} BPM", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${s.maxHr} BPM",
+                        color = Ink,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showHrDialog = true }
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
                     SmallButton("＋") { engine.setMaxHr((s.maxHr + 5).coerceAtMost(210)) }
                 }
-                Spacer(Modifier.height(6.dp))
-                Text("区间按最大心率 60 / 70 / 80 / 90% 划分", color = GrayMuted, fontSize = 9.sp)
+                Spacer(Modifier.height(10.dp))
+                listOf(Zone.Z1, Zone.Z2, Zone.Z3, Zone.Z4, Zone.Z5).forEach { zone ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(zoneTextColor(zone)))
+                        Spacer(Modifier.width(7.dp))
+                        Text(zone.label, color = Ink, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(34.dp))
+                        Text(zone.rangeText(s.maxHr), color = GrayText, fontSize = 9.sp, modifier = Modifier.weight(1f))
+                        Text(zonePurpose(zone), color = GrayMuted, fontSize = 8.sp)
+                    }
+                }
+                Text(
+                    "按最大心率 ${s.maxHr} 计算；低于 50% 也归入热身。",
+                    color = GrayMuted,
+                    fontSize = 8.sp,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
             }
         }
 
@@ -2778,6 +2927,33 @@ private fun SettingsScreen(
                     engine.setRestAlert(s.restVibrate, s.restSound, tone)
                     if (s.restSound) engine.previewRestTone(tone)
                 }
+                Spacer(Modifier.height(10.dp))
+                Kicker("强度")
+                Spacer(Modifier.height(5.dp))
+                Segmented(
+                    options = listOf(RestAlerts.STRENGTH_STANDARD, RestAlerts.STRENGTH_STRONG),
+                    selected = s.restAlertStrength,
+                    label = { if (it == RestAlerts.STRENGTH_STRONG) "强（更长更明显）" else "标准" }
+                ) { engine.setRestAlertStrength(it) }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("结束前 3 秒提醒", color = Ink, fontSize = 11.sp)
+                        Text("休息结束前先短促提示一次", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.padding(top = 2.dp))
+                    }
+                    Switch(checked = s.restCountdown, onCheckedChange = { engine.setRestCountdown(it) })
+                }
+                Spacer(Modifier.height(10.dp))
+                SecondaryButton("测试提醒", Modifier.fillMaxWidth()) { engine.previewRestAlert() }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "提示音走「闹钟」通道，免打扰开启时请在系统里允许闹钟声音；完全静音模式下只能靠震动。",
+                    color = GrayMuted,
+                    fontSize = 8.sp,
+                    lineHeight = 13.sp
+                )
             }
         }
 
@@ -3113,6 +3289,18 @@ private fun SettingsScreen(
         )
     }
 
+    if (showHrDialog) {
+        HeartRateDialog(
+            current = s.maxHr,
+            birthYear = s.bodyProfile.birthYear,
+            onDismiss = { showHrDialog = false },
+            onApply = {
+                engine.setMaxHr(it)
+                showHrDialog = false
+            }
+        )
+    }
+
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
@@ -3130,6 +3318,93 @@ private fun SettingsScreen(
             containerColor = Paper
         )
     }
+}
+
+@Composable
+private fun HeartRateDialog(
+    current: Int,
+    birthYear: Int,
+    onDismiss: () -> Unit,
+    onApply: (Int) -> Unit
+) {
+    var maxText by remember { mutableStateOf(current.toString()) }
+    var ageText by remember {
+        mutableStateOf(if (birthYear > 0) (LocalDate.now().year - birthYear).toString() else "")
+    }
+    var error by remember { mutableStateOf("") }
+    val age = ageText.toIntOrNull()
+    val estimated = age?.takeIf { it in 10..90 }?.let { (208 - 0.7 * it).toInt().coerceIn(120, 210) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("最大心率", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                Text("手动输入 120–210，或按年龄用 Tanaka 公式估算：208 − 0.7 × 年龄。", color = GrayMuted, fontSize = 9.sp, lineHeight = 14.sp)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = maxText,
+                    onValueChange = { maxText = it.filter { c -> c.isDigit() }.take(3) },
+                    label = { Text("最大心率 BPM", fontSize = 9.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp)
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = ageText,
+                        onValueChange = { ageText = it.filter { c -> c.isDigit() }.take(3) },
+                        label = { Text("年龄", fontSize = 9.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp)
+                    )
+                    TextLink("按年龄估算", Blue) {
+                        if (estimated != null) {
+                            maxText = estimated.toString()
+                            error = ""
+                        } else {
+                            error = "年龄应在 10–90 之间"
+                        }
+                    }
+                }
+                if (birthYear > 0) {
+                    val profileAge = LocalDate.now().year - birthYear
+                    val profileHr = (208 - 0.7 * profileAge).toInt().coerceIn(120, 210)
+                    TextLink("用档案年龄（$profileAge 岁 → $profileHr BPM）", GrayText) {
+                        ageText = profileAge.toString()
+                        maxText = profileHr.toString()
+                        error = ""
+                    }
+                }
+                if (estimated != null) {
+                    Text("估算结果：$estimated BPM", color = GrayText, fontSize = 9.sp, modifier = Modifier.padding(top = 6.dp))
+                }
+                if (error.isNotEmpty()) {
+                    Text(error, color = Color(0xFFDC2626), fontSize = 9.sp, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val value = maxText.toIntOrNull()
+                if (value == null || value !in 120..210) {
+                    error = "请输入 120–210 之间的数值"
+                } else {
+                    onApply(value)
+                }
+            }) { Text("保存", color = Blue) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = GrayText) }
+        },
+        containerColor = Paper
+    )
 }
 
 @Composable

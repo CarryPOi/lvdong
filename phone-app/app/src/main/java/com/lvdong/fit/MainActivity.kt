@@ -12,15 +12,20 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.lvdong.fit.data.Engine
 import com.lvdong.fit.service.TrainingService
+import com.lvdong.fit.ui.IntroOverlay
 import com.lvdong.fit.ui.LvdongRoot
 import com.lvdong.fit.ui.LvdongTheme
 import com.lvdong.fit.update.UpdateManager
@@ -55,11 +60,19 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             LvdongTheme {
-                RequestPermissions()
-                LvdongRoot(Engine.get()) { name, content ->
-                    pending = PendingExport(name, content)
-                    createCsv.launch(name)
+                var showIntro by rememberSaveable {
+                    mutableStateOf(!Engine.get().state.value.sessionActive)
                 }
+                Box(Modifier.fillMaxSize()) {
+                    LvdongRoot(Engine.get()) { name, content ->
+                        pending = PendingExport(name, content)
+                        createCsv.launch(name)
+                    }
+                    if (showIntro) {
+                        IntroOverlay(onDone = { showIntro = false })
+                    }
+                }
+                if (!showIntro) RequestPermissions()
             }
         }
     }

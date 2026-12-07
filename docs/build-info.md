@@ -2,7 +2,7 @@
 
 ## 版本
 
-- 版本号：`1.9.2`（手机端，versionCode 12）
+- 版本号：`1.10.0`（手机端，versionCode 13）
 - 基线 tag：`v1.0.0-baseline`
 - 仓库：https://github.com/CarryPOi/lvdong
 - 基线 commit：见 `git log --oneline -1`
@@ -11,10 +11,12 @@
 
 | 文件 | SHA-256 |
 |---|---|
-| `dist/lvdong-phone.apk` | `5CD757AE712D7D7CF4C9EE2490FD09815E29BF56226B18DC0CEB1CF7638D719E` |
-| GitHub Release `lvdong-1.9.2.apk` | `D93BE65D6A017B8EBA443D350A21B1725D5C7F4FDE302BEBB70E2403B22E960F` |
+| `dist/lvdong-phone.apk` | `C8CBBC86AF9C4B962D2D11EE6E9E2F6E26EA3293AEC192779E6619CB4CAECE36` |
+| GitHub Release `lvdong-1.10.0.apk` | 由 CI 构建，见 Release 页面与 `update.json` |
 | `dist/com.lvdong.fit.rpk` | `32DE8CC36F63F6713A6EE2949BEC0B2F8A8AFE02AEA48187302E49BCC744BB38` |
 
+> v1.10.0 新增：冷启动进场动画；心率公式计算（Keytel 卡路里、区间时长、有效训练、每周消耗）；
+> 心率区间说明表 + 最大心率手填/年龄估算；休息提醒走闹钟通道、加长加强、强度、3 秒预告、测试按钮；训练中屏幕常亮。
 > v1.9.2 修复：每组明细「休息」改为「组后休息」（第一组也显示、跳过休息显示「跳过」）；训练页新增「本次动作」列表；
 > AI 设置支持从 `/models` 获取模型列表下拉选择（自定义服务商仍可手填）。
 > v1.9.1 修复：AI 支持多套独立计划并分别排期；移除已废弃的小米穿戴 SDK / 手环快应用通道与「下发手环失败」提示；
@@ -27,7 +29,7 @@
 > v1.7.0 新增：首页今日训练计划、周计划多时段、首组开始计时、休息自动结束+震动、训练成果页、历史全程动作色段图、通知栏新图标。
 > v1.5.0 起手机端支持应用内在线升级：默认读取 GitHub Releases 的 `latest/download/update.json`，
 > 下载后校验 SHA-256、包名、versionCode 与签名证书，再调起系统安装器。
-> 已发布：https://github.com/CarryPOi/lvdong/releases/tag/v1.9.2
+> 已发布：https://github.com/CarryPOi/lvdong/releases/tag/v1.10.0
 > 发布流程见 [release.md](release.md)。
 
 
@@ -71,3 +73,4 @@ cd phone-app;  .\gradlew.bat :app:assembleDebug
 ```
 
 > `watch-app/` 是 v1.1–v1.3 的旧快应用，v1.9.1 起手机端已不再与它通信，仅作历史保留。
+

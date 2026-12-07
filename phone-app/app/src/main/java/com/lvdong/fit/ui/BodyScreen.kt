@@ -450,6 +450,10 @@ private fun TrainingTab(s: UiState, onOpenProfile: () -> Unit) {
         Stats.weekStats(s.sessions, target = s.bodyProfile.weeklyGoal)
     }
     val volumes = remember(s.sessions) { Stats.weeklyVolume(s.sessions, 8) }
+    val kcalWeeks = remember(s.sessions, s.bodyProfile, s.bodyRecords) {
+        Stats.weeklyKcal(s.sessions, s.bodyProfile, s.bodyRecords, 8)
+    }
+    val weekKcal = kcalWeeks.lastOrNull()?.second ?: 0
     val prs = remember(s.sessions) { Stats.prList(s.sessions) }
 
     CardBox(padding = 14) {
@@ -466,6 +470,10 @@ private fun TrainingTab(s: UiState, onOpenProfile: () -> Unit) {
                 DataStat("次数", "${week.count}", Modifier.weight(1f))
                 DataStat("时长", Stats.formatShort(week.totalMs), Modifier.weight(1f))
                 DataStat("容量", if (week.volumeKg > 0) "${week.volumeKg.toInt()}" else "—", Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DataStat("消耗", if (weekKcal > 0) "$weekKcal kcal" else "—", Modifier.weight(1f))
                 DataStat("平均心率", if (week.avgHr > 0) "${week.avgHr}" else "—", Modifier.weight(1f))
             }
             Spacer(Modifier.height(10.dp))
@@ -492,6 +500,24 @@ private fun TrainingTab(s: UiState, onOpenProfile: () -> Unit) {
             Kicker("VOLUME · 近 8 周容量")
             Spacer(Modifier.height(10.dp))
             VolumeBars(volumes)
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+    CardBox(padding = 14) {
+        Column {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Kicker("ENERGY · 近 8 周消耗")
+                Spacer(Modifier.weight(1f))
+                Text("按心率估算", color = GrayMuted, fontSize = 8.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            if (kcalWeeks.any { it.second > 0 }) {
+                VolumeBars(kcalWeeks.map { it.first to it.second.toDouble() })
+                Text("基于心率估算；力量训练含休息时可能有偏差", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.padding(top = 8.dp))
+            } else {
+                Text("完善身体档案、记录体重并连接手环后，这里会显示每周消耗", color = GrayMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 4.dp))
+            }
         }
     }
 

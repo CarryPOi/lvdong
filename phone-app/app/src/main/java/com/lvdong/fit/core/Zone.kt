@@ -42,4 +42,23 @@ enum class Zone(
             return map
         }
     }
+
+    /** 该区间对应的 BPM 范围；与 [of] 的边界严格一致（左闭右开）。 */
+    fun bpmRange(maxHr: Int): IntRange {
+        if (maxHr <= 0 || this == REST) return IntRange.EMPTY
+        // minPct/maxPct 是 Float，直接乘会带浮点误差（0.6f*190≈114.000004），
+        // 先还原成整数百分比再算，边界才和 Zone.of 一致。
+        val minPercent = kotlin.math.round(minPct * 100).toInt()
+        val maxPercent = kotlin.math.round(maxPct * 100).toInt()
+        val lo = kotlin.math.ceil(minPercent * maxHr / 100.0).toInt().coerceAtLeast(0)
+        val hiExclusive = kotlin.math.ceil(maxPercent * maxHr / 100.0).toInt()
+        val hi = (hiExclusive - 1).coerceAtMost(maxHr)
+        return if (hi < lo) lo..lo else lo..hi
+    }
+
+    fun rangeText(maxHr: Int): String {
+        val range = bpmRange(maxHr)
+        if (range.isEmpty()) return "—"
+        return "${range.first}–${range.last} BPM"
+    }
 }

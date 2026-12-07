@@ -167,6 +167,16 @@ class Settings(context: Context) {
         get() = sp.getString("rest_tone", "beep") ?: "beep"
         set(value) = sp.edit().putString("rest_tone", value).apply()
 
+    /** standard / strong */
+    var restAlertStrength: String
+        get() = sp.getString("rest_alert_strength", "standard") ?: "standard"
+        set(value) = sp.edit().putString("rest_alert_strength", value).apply()
+
+    /** 休息结束前 3 秒是否预告。 */
+    var restCountdown: Boolean
+        get() = sp.getBoolean("rest_countdown", false)
+        set(value) = sp.edit().putBoolean("rest_countdown", value).apply()
+
     var lastDeviceAddress: String?
         get() = sp.getString("last_device", null)
         set(value) = sp.edit().putString("last_device", value).apply()

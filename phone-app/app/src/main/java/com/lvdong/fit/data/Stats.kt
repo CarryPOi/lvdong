@@ -1,5 +1,8 @@
 package com.lvdong.fit.data
 
+import com.lvdong.fit.core.BodyProfile
+import com.lvdong.fit.core.BodyRecord
+import com.lvdong.fit.core.Energy
 import com.lvdong.fit.core.Plan
 import com.lvdong.fit.core.Session
 import com.lvdong.fit.core.SetRecord
@@ -183,6 +186,29 @@ object Stats {
             }.sumOf { volumeOf(it) }
             val label = "%d/%d".format(start.monthValue, start.dayOfMonth)
             label to volume
+        }
+    }
+
+    /** 近 N 周每周由心率估算的消耗；缺档案/缺心率的训练按 0 计。 */
+    fun weeklyKcal(
+        sessions: List<Session>,
+        profile: BodyProfile,
+        records: List<BodyRecord>,
+        weeks: Int = 8,
+        now: Long = System.currentTimeMillis()
+    ): List<Pair<String, Int>> {
+        val thisMonday = mondayOf(dateOf(now))
+        return (weeks - 1 downTo 0).map { back ->
+            val start = thisMonday.minusWeeks(back.toLong())
+            val end = start.plusDays(7)
+            val kcal = sessions.filter {
+                val d = dateOf(it.startedAtMs)
+                !d.isBefore(start) && d.isBefore(end)
+            }.sumOf { session ->
+                Energy.estimate(session, profile, Energy.weightFor(session.startedAtMs, records))?.kcal ?: 0
+            }
+            val label = "%d/%d".format(start.monthValue, start.dayOfMonth)
+            label to kcal
         }
     }
 

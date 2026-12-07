@@ -4,6 +4,7 @@ import android.app.Application
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Build
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import com.lvdong.fit.ble.BleDevice
@@ -114,6 +115,8 @@ data class UiState(
     val restVibrate: Boolean = true,
     val restSound: Boolean = true,
     val restTone: String = "beep",
+    val restAlertStrength: String = RestAlerts.STRENGTH_STANDARD,
+    val restCountdown: Boolean = false,
     val bodyProfile: BodyProfile = BodyProfile(),
     val bodyRecords: List<BodyRecord> = emptyList(),
     val aiConsent: Boolean = false,
@@ -167,6 +170,7 @@ class Engine private constructor(private val app: Application) {
         var restStartedAt = 0L
         var restPlannedMs = 0L
         var restAfterSetId = ""
+        var countdownAlertSent = false
 
         val samples = mutableListOf<HrSample>()
         val sets = mutableListOf<SetRecord>()
@@ -288,6 +292,8 @@ class Engine private constructor(private val app: Application) {
             restVibrate = settings.restVibrate,
             restSound = settings.restSound,
             restTone = settings.restTone,
+            restAlertStrength = settings.restAlertStrength,
+            restCountdown = settings.restCountdown,
             bodyProfile = bodyData.profile,
             bodyRecords = bodyData.records,
             aiConsent = settings.aiConsent
@@ -543,6 +549,7 @@ class Engine private constructor(private val app: Application) {
             l.restStartedAt = now
             l.restPlannedMs = restFor(l) * 1000L
             l.restAfterSetId = "set-${set.index}"
+            l.countdownAlertSent = false
             l.phase = LivePhase.REST
             l.setStartedAt = 0L
             l.setPausedTotal = 0L
@@ -918,6 +925,20 @@ class Engine private constructor(private val app: Application) {
                 val restExpired = synchronized(lock) {
                     live?.let { it.phase == LivePhase.REST && it.restLeft(now) <= 0L } == true
                 }
+                val countdownDue = if (!restExpired) synchronized(lock) {
+                    val l = live ?: return@synchronized false
+                    if (settings.restCountdown &&
+                        l.phase == LivePhase.REST &&
+                        !l.countdownAlertSent &&
+                        l.restLeft(now) in 1..3_000L
+                    ) {
+                        l.countdownAlertSent = true
+                        true
+                    } else {
+                        false
+                    }
+                } else false
+                if (countdownDue) notifyRestCountdown()
                 if (restExpired) {
                     endRest(false)
                     notifyRestDone()
@@ -930,42 +951,94 @@ class Engine private constructor(private val app: Application) {
     }
 
     private fun notifyRestDone() {
-        if (settings.restVibrate) vibrateRestDone()
-        if (settings.restSound) playRestTone(settings.restTone)
+        val pattern = RestAlerts.pattern(settings.restAlertStrength)
+        if (settings.restVibrate) vibrate(pattern.vibration)
+        if (settings.restSound) {
+            playTonePattern(
+                tone = settings.restTone,
+                beeps = pattern.beeps,
+                beepMs = pattern.beepMs,
+                gapMs = pattern.gapMs,
+                secondBurst = pattern.secondBurst,
+                pauseBeforeSecondMs = pattern.pauseBeforeSecondMs
+            )
+        }
     }
 
-    /** 休息结束的短震动：两下短脉冲，不依赖界面在前台。 */
-    private fun vibrateRestDone() {
+    /** 休息结束前 3 秒的短预告。 */
+    private fun notifyRestCountdown() {
+        if (settings.restVibrate) vibrate(longArrayOf(0L, 120L))
+        if (settings.restSound) playTonePattern(settings.restTone, 1, 120, 0, 0, 0L)
+    }
+
+    /**
+     * 震动统一走 USAGE_ALARM（Android 13+），降低免打扰压制的概率；
+     * 波形按设置里的强度选择。
+     */
+    private fun vibrate(waveform: LongArray) {
         try {
             val vibrator = app.getSystemService(Vibrator::class.java) ?: return
             if (!vibrator.hasVibrator()) return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(
-                    VibrationEffect.createWaveform(longArrayOf(0L, 120L, 80L, 180L), -1)
-                )
+                val effect = VibrationEffect.createWaveform(waveform, -1)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    vibrator.vibrate(
+                        effect,
+                        VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM)
+                    )
+                } else {
+                    vibrator.vibrate(effect)
+                }
             } else {
                 @Suppress("DEPRECATION")
-                vibrator.vibrate(longArrayOf(0L, 120L, 80L, 180L), -1)
+                vibrator.vibrate(waveform, -1)
             }
         } catch (_: Throwable) {
             // 没有震动权限/硬件时不影响训练
         }
     }
 
-    private fun playRestTone(tone: String) {
-        try {
-            val generator = toneGenerator ?: ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80).also {
-                toneGenerator = it
+    private fun toneId(tone: String): Int = when (tone) {
+        "chime" -> ToneGenerator.TONE_PROP_ACK
+        "double" -> ToneGenerator.TONE_PROP_BEEP2
+        else -> ToneGenerator.TONE_PROP_BEEP
+    }
+
+    private fun toneGenerator(): ToneGenerator =
+        toneGenerator ?: ToneGenerator(AudioManager.STREAM_ALARM, 100).also { toneGenerator = it }
+
+    /** 用闹钟通道按节奏播放多声提示；ToneGenerator 本身是异步的，用协程串起来。 */
+    private fun playTonePattern(
+        tone: String,
+        beeps: Int,
+        beepMs: Int,
+        gapMs: Int,
+        secondBurst: Int,
+        pauseBeforeSecondMs: Long
+    ) {
+        scope.launch {
+            try {
+                val generator = toneGenerator()
+                val id = toneId(tone)
+                repeat(beeps.coerceAtLeast(1)) {
+                    generator.startTone(id, beepMs)
+                    delay((beepMs + gapMs).toLong())
+                }
+                if (secondBurst > 0) {
+                    delay(pauseBeforeSecondMs)
+                    repeat(secondBurst) {
+                        generator.startTone(id, beepMs)
+                        delay((beepMs + gapMs).toLong())
+                    }
+                }
+            } catch (_: Throwable) {
+                // 无音频设备/音量为 0 时静默忽略
             }
-            val toneId = when (tone) {
-                "chime" -> ToneGenerator.TONE_PROP_ACK
-                "double" -> ToneGenerator.TONE_PROP_BEEP2
-                else -> ToneGenerator.TONE_PROP_BEEP
-            }
-            generator.startTone(toneId, 240)
-        } catch (_: Throwable) {
-            // 无音频设备/音量为 0 时静默忽略
         }
+    }
+
+    private fun playRestTone(tone: String) {
+        playTonePattern(tone, beeps = 2, beepMs = 220, gapMs = 140, secondBurst = 0, pauseBeforeSecondMs = 0L)
     }
 
     fun setRestAlert(vibrate: Boolean, sound: Boolean, tone: String) {
@@ -973,6 +1046,32 @@ class Engine private constructor(private val app: Application) {
         settings.restSound = sound
         settings.restTone = tone
         _state.update { it.copy(restVibrate = vibrate, restSound = sound, restTone = tone) }
+    }
+
+    fun setRestAlertStrength(strength: String) {
+        settings.restAlertStrength = strength
+        _state.update { it.copy(restAlertStrength = strength) }
+    }
+
+    fun setRestCountdown(enabled: Boolean) {
+        settings.restCountdown = enabled
+        _state.update { it.copy(restCountdown = enabled) }
+    }
+
+    /** 设置页「测试提醒」：按当前开关与强度完整播放一遍。 */
+    fun previewRestAlert() {
+        val pattern = RestAlerts.pattern(settings.restAlertStrength)
+        if (settings.restVibrate) vibrate(pattern.vibration)
+        if (settings.restSound) {
+            playTonePattern(
+                tone = settings.restTone,
+                beeps = pattern.beeps,
+                beepMs = pattern.beepMs,
+                gapMs = pattern.gapMs,
+                secondBurst = pattern.secondBurst,
+                pauseBeforeSecondMs = pattern.pauseBeforeSecondMs
+            )
+        }
     }
 
     fun previewRestTone(tone: String) {
