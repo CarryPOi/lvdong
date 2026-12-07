@@ -12,7 +12,7 @@
 | 文件 | SHA-256 |
 |---|---|
 | `dist/lvdong-phone.apk` | `5CD757AE712D7D7CF4C9EE2490FD09815E29BF56226B18DC0CEB1CF7638D719E` |
-| GitHub Release `lvdong-1.9.2.apk` | 由 CI 构建，见 Release 页面与 `update.json` |
+| GitHub Release `lvdong-1.9.2.apk` | `D93BE65D6A017B8EBA443D350A21B1725D5C7F4FDE302BEBB70E2403B22E960F` |
 | `dist/com.lvdong.fit.rpk` | `32DE8CC36F63F6713A6EE2949BEC0B2F8A8AFE02AEA48187302E49BCC744BB38` |
 
 > v1.9.2 修复：每组明细「休息」改为「组后休息」（第一组也显示、跳过休息显示「跳过」）；训练页新增「本次动作」列表；
