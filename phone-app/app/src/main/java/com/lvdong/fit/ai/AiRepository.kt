@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 结构化建议，供数据页渲染成卡片。 */
 data class AiAdvice(
@@ -211,6 +212,16 @@ class AiRepository private constructor(private val app: Application) {
             }
         }
     }
+
+    /** 拉取模型列表（不发用户数据，因此不需要数据授权）。 */
+    suspend fun fetchModels(provider: String, baseUrl: String, apiKey: String): List<String> =
+        withContext(Dispatchers.IO) {
+            val resolvedBase = baseUrl.trim().ifBlank { presetOf(provider).baseUrl }
+            val resolvedKey = apiKey.trim().ifBlank { secrets.load().orEmpty() }
+            if (resolvedBase.isBlank()) throw AiException("请先填写 Base URL")
+            if (resolvedKey.isBlank()) throw AiException("请先填写 API Key")
+            client.listModels(AiConfig(provider, resolvedBase, presetOf(provider).model, resolvedKey))
+        }
 
     fun cancel() {
         job?.cancel()

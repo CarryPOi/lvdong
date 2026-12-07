@@ -1286,6 +1286,64 @@ private fun TrainingScreen(
         }
 
         Spacer(Modifier.height(10.dp))
+        if (info.planExercises.isNotEmpty()) {
+            val doneSets = info.planExercises.sumOf { it.doneSets }
+            val totalSets = info.planExercises.sumOf { it.setCount }
+            CardBox(padding = 12) {
+                Column {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Kicker("PLAN · 本次动作")
+                        Spacer(Modifier.weight(1f))
+                        Text("$doneSets / $totalSets 组", color = GrayMuted, fontSize = 8.sp)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    info.planExercises.forEachIndexed { index, exercise ->
+                        val finished = exercise.doneSets >= exercise.setCount
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            exercise.current -> Blue
+                                            finished -> Green
+                                            else -> Color(0xFFD1D5DB)
+                                        }
+                                    )
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "${index + 1}. ${exercise.name}",
+                                color = if (exercise.current) Ink else GrayText,
+                                fontSize = 11.sp,
+                                fontWeight = if (exercise.current) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                when {
+                                    finished -> "已完成"
+                                    exercise.current -> "进行中 · ${exercise.doneSets}/${exercise.setCount} 组"
+                                    else -> "${exercise.doneSets}/${exercise.setCount} 组"
+                                },
+                                color = when {
+                                    exercise.current -> Blue
+                                    finished -> Green
+                                    else -> GrayMuted
+                                },
+                                fontSize = 9.sp,
+                                fontWeight = if (exercise.current) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
         TimelineCard(info)
         Spacer(Modifier.height(12.dp))
         }
@@ -2337,7 +2395,7 @@ private fun DetailScreen(
                 Row(Modifier.fillMaxWidth()) {
                     Text("组", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.weight(1f))
                     Text("组时长", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.width(58.dp), textAlign = TextAlign.End)
-                    Text("休息", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.width(52.dp), textAlign = TextAlign.End)
+                    Text("组后休息", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.width(52.dp), textAlign = TextAlign.End)
                     Text("心率", color = GrayMuted, fontSize = 8.sp, modifier = Modifier.width(54.dp), textAlign = TextAlign.End)
                 }
                 session.sets.forEach { set ->
@@ -2350,7 +2408,18 @@ private fun DetailScreen(
                         } else ""
                         Text("${set.exerciseName} ${set.index}$load", color = Ink, fontSize = 9.sp, modifier = Modifier.weight(1f))
                         Text(formatDuration(set.durationMs), color = GrayText, fontSize = 9.sp, modifier = Modifier.width(58.dp), textAlign = TextAlign.End)
-                        Text(if (set.restBeforeMs > 0) formatShortDuration(set.restBeforeMs) else "—", color = GrayText, fontSize = 9.sp, modifier = Modifier.width(52.dp), textAlign = TextAlign.End)
+                        val rest = session.restAfter(set.index)
+                        Text(
+                            when {
+                                rest == null -> "—"
+                                rest.skipped -> "跳过"
+                                else -> formatShortDuration(rest.durationMs)
+                            },
+                            color = GrayText,
+                            fontSize = 9.sp,
+                            modifier = Modifier.width(52.dp),
+                            textAlign = TextAlign.End
+                        )
                         Text("${set.avgHr}/${set.maxHr}", color = GrayText, fontSize = 9.sp, modifier = Modifier.width(54.dp), textAlign = TextAlign.End)
                     }
                 }

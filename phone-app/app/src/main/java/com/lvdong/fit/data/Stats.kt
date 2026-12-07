@@ -1,5 +1,6 @@
 package com.lvdong.fit.data
 
+import com.lvdong.fit.core.Plan
 import com.lvdong.fit.core.Session
 import com.lvdong.fit.core.SetRecord
 import java.time.Instant
@@ -53,6 +54,25 @@ object Stats {
     private fun mondayOf(date: LocalDate): LocalDate = date.minusDays((date.dayOfWeek.value - 1).toLong())
 
     fun volumeOf(session: Session): Double = session.totalVolumeKg
+
+    /** 训练页「本次动作」列表：每个计划动作的完成组数 + 当前标记。 */
+    fun planExerciseProgress(
+        plan: Plan?,
+        sets: List<SetRecord>,
+        currentIndex: Int,
+        summary: Boolean
+    ): List<LivePlanExercise> {
+        val p = plan ?: return emptyList()
+        return p.exercises.mapIndexed { index, exercise ->
+            LivePlanExercise(
+                name = exercise.name,
+                setCount = exercise.sets.size,
+                doneSets = sets.count { it.exerciseId == exercise.exerciseId }
+                    .coerceAtMost(exercise.sets.size),
+                current = !summary && index == currentIndex
+            )
+        }
+    }
 
     fun weekStats(sessions: List<Session>, now: Long = System.currentTimeMillis(), target: Int = 0): WeekStat {
         val today = dateOf(now)

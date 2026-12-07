@@ -26,6 +26,66 @@ class AiClient {
         return if (trimmed.endsWith("/chat/completions")) trimmed else "$trimmed/chat/completions"
     }
 
+    /** baseUrl 拼到 /models；兼容用户误填 /chat/completions 的情况。 */
+    fun modelsEndpoint(baseUrl: String): String {
+        var base = baseUrl.trim().trimEnd('/')
+        if (base.endsWith("/chat/completions")) base = base.removeSuffix("/chat/completions")
+        if (base.endsWith("/models")) return base
+        return "$base/models"
+    }
+
+    /** 解析 OpenAI 兼容的 /models 响应，取 data[].id；非法项跳过。 */
+    fun parseModels(raw: String): List<String> {
+        val root = runCatching { JsonParser.parseString(raw) }.getOrNull() ?: return emptyList()
+        val obj = root.takeIf { it.isJsonObject }?.asJsonObject ?: return emptyList()
+        val data = obj.getAsJsonArray("data") ?: return emptyList()
+        return data.mapNotNull { element ->
+            val item = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+            val id = runCatching {
+                item.get("id")?.takeIf { !it.isJsonNull }?.asString
+            }.getOrNull() ?: return@mapNotNull null
+            id.trim().takeIf { it.isNotEmpty() }
+        }.distinct().sorted()
+    }
+
+    /** 拉取模型列表：先试 {base}/models，404 且 base 不是 /v1 时再试 {base}/v1/models。 */
+    fun listModels(config: AiConfig): List<String> {
+        val primary = modelsEndpoint(config.baseUrl)
+        val base = config.baseUrl.trim().trimEnd('/').removeSuffix("/chat/completions")
+        val candidates = buildList {
+            add(primary)
+            if (!base.endsWith("/v1") && !base.endsWith("/models")) add("$base/v1/models")
+        }.distinct()
+
+        var lastError: AiException? = null
+        candidates.forEach { url ->
+            try {
+                return fetchModels(url, config.apiKey)
+            } catch (e: AiException) {
+                lastError = e
+                if (e.message?.contains("404") != true) throw e
+            }
+        }
+        throw lastError ?: AiException("获取模型列表失败")
+    }
+
+    private fun fetchModels(url: String, apiKey: String): List<String> {
+        requireAllowedUrl(url)
+        val conn = openConnection(url, apiKey, method = "GET", withBody = false)
+        try {
+            val code = conn.responseCode
+            val text = readLimited(if (code in 200..299) conn.inputStream else conn.errorStream)
+            if (code !in 200..299) throw AiException(mapHttpError(code, text))
+            val models = parseModels(text)
+            if (models.isEmpty()) {
+                throw AiException("没有获取到模型，请检查 Base URL 或手动填写")
+            }
+            return models
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     fun chat(
         config: AiConfig,
         messages: List<ChatMessage>,
@@ -67,16 +127,21 @@ class AiClient {
         }
     }
 
-    private fun openConnection(url: String, apiKey: String): HttpURLConnection {
+    private fun openConnection(
+        url: String,
+        apiKey: String,
+        method: String = "POST",
+        withBody: Boolean = true
+    ): HttpURLConnection {
         val conn = URI(url).toURL().openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
+        conn.requestMethod = method
         conn.instanceFollowRedirects = false
         conn.connectTimeout = CONNECT_TIMEOUT_MS
         conn.readTimeout = READ_TIMEOUT_MS
         conn.useCaches = false
-        conn.doOutput = true
+        if (withBody) conn.doOutput = true
         conn.setRequestProperty("Authorization", "Bearer $apiKey")
-        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        if (withBody) conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
         conn.setRequestProperty("Accept", "application/json")
         conn.setRequestProperty("User-Agent", "Lvdong/${BuildConfig.VERSION_NAME} (Android)")
         return conn

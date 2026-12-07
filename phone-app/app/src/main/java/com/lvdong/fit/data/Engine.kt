@@ -47,6 +47,13 @@ import java.util.UUID
 enum class LivePhase { READY, SET, REST, PAUSED, SUMMARY }
 
 /** 训练页需要的实时状态快照。 */
+data class LivePlanExercise(
+    val name: String,
+    val setCount: Int,
+    val doneSets: Int,
+    val current: Boolean
+)
+
 data class LiveUi(
     val phase: LivePhase,
     val planId: String,
@@ -73,7 +80,8 @@ data class LiveUi(
     val rests: List<RestRecord>,
     val activeMs: Long,
     val restMs: Long,
-    val restSeconds: Int
+    val restSeconds: Int,
+    val planExercises: List<LivePlanExercise> = emptyList()
 )
 
 /** 手机端全部可观察状态。 */
@@ -851,7 +859,13 @@ class Engine private constructor(private val app: Application) {
             rests = l.rests.toList(),
             activeMs = l.sets.sumOf { it.durationMs },
             restMs = l.rests.sumOf { it.durationMs },
-            restSeconds = restFor(l)
+            restSeconds = restFor(l),
+            planExercises = Stats.planExerciseProgress(
+                plan = plan,
+                sets = l.sets,
+                currentIndex = l.exIndex,
+                summary = l.phase == LivePhase.SUMMARY
+            )
         )
         _state.update {
             it.copy(

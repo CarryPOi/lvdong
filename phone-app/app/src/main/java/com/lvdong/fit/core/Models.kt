@@ -1,4 +1,4 @@
-﻿package com.lvdong.fit.core
+package com.lvdong.fit.core
 
 /** 训练动作（可增删，默认内置一套力量训练动作）。 */
 data class Exercise(val id: String, val name: String) {
@@ -209,6 +209,10 @@ data class Session(
             return weightKg * (1.0 + reps / 30.0)
         }
     }
+
+    /** 该组之后的休息记录（Engine 写入的 afterSetId 固定为 "set-${index}"）。 */
+    fun restAfter(setIndex: Int): RestRecord? =
+        rests.lastOrNull { it.afterSetId == "set-$setIndex" }
 }
 
 data class ExerciseAgg(

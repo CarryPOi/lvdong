@@ -17,6 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -24,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lvdong.fit.ai.AiRepository
 import com.lvdong.fit.ai.AiUiState
 import com.lvdong.fit.data.Engine
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun AiSettingsScreen(engine: Engine, onBack: () -> Unit) {
@@ -52,6 +56,12 @@ internal fun AiSettingsScreen(engine: Engine, onBack: () -> Unit) {
     var key by remember { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
+    var models by remember { mutableStateOf(listOf<String>()) }
+    var fetching by remember { mutableStateOf(false) }
+    var fetchMessage by remember { mutableStateOf<String?>(null) }
+    var fetchOk by remember { mutableStateOf(false) }
+    var modelMenu by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     val scroll = rememberScrollState()
     Column(
@@ -86,6 +96,8 @@ internal fun AiSettingsScreen(engine: Engine, onBack: () -> Unit) {
                                 .border(1.dp, if (active) BlueSoft else Line, RoundedCornerShape(9.dp))
                                 .clickable {
                                     provider = preset.id
+                                    models = emptyList()
+                                    fetchMessage = null
                                     if (preset.baseUrl.isNotBlank()) {
                                         baseUrl = preset.baseUrl
                                         model = preset.model
@@ -109,7 +121,11 @@ internal fun AiSettingsScreen(engine: Engine, onBack: () -> Unit) {
                 Spacer(Modifier.height(5.dp))
                 OutlinedTextField(
                     value = baseUrl,
-                    onValueChange = { baseUrl = it.trim() },
+                    onValueChange = {
+                        baseUrl = it.trim()
+                        models = emptyList()
+                        fetchMessage = null
+                    },
                     singleLine = true,
                     placeholder = { Text("https://api.deepseek.com/v1", fontSize = 10.sp) },
                     modifier = Modifier.fillMaxWidth(),
@@ -119,17 +135,103 @@ internal fun AiSettingsScreen(engine: Engine, onBack: () -> Unit) {
                 )
 
                 Spacer(Modifier.height(10.dp))
-                Text("模型", color = GrayText, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("模型", color = GrayText, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    if (fetching) {
+                        Text("正在获取…", color = GrayMuted, fontSize = 8.sp)
+                    } else {
+                        TextLink("获取模型列表", Blue) {
+                            fetchMessage = null
+                            if (key.isBlank() && !repo.hasKey()) {
+                                fetchOk = false
+                                fetchMessage = "请先填写 API Key"
+                            } else {
+                                fetching = true
+                                scope.launch {
+                                    runCatching { repo.fetchModels(provider, baseUrl, key) }
+                                        .onSuccess { list ->
+                                            models = list
+                                            fetchOk = true
+                                            fetchMessage = "已获取 ${list.size} 个模型"
+                                            if (model.isBlank() || model !in list) model = list.first()
+                                        }
+                                        .onFailure { throwable ->
+                                            fetchOk = false
+                                            fetchMessage = "获取失败：${throwable.message ?: "网络错误"}"
+                                        }
+                                    fetching = false
+                                }
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(5.dp))
-                OutlinedTextField(
-                    value = model,
-                    onValueChange = { model = it.trim() },
-                    singleLine = true,
-                    placeholder = { Text("deepseek-chat", fontSize = 10.sp) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp)
+                Box {
+                    OutlinedTextField(
+                        value = model,
+                        onValueChange = { if (provider == "custom") model = it.trim() },
+                        singleLine = true,
+                        readOnly = provider != "custom",
+                        placeholder = {
+                            Text(
+                                if (provider == "custom") "手动输入模型名" else "点右侧获取或选择",
+                                fontSize = 10.sp
+                            )
+                        },
+                        trailingIcon = {
+                            Text(
+                                "▾",
+                                color = Blue,
+                                fontSize = 13.sp,
+                                modifier = Modifier
+                                    .clickable { modelMenu = true }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp)
+                    )
+                    DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }) {
+                        if (models.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("先点「获取模型列表」", color = GrayMuted, fontSize = 10.sp) },
+                                onClick = { modelMenu = false }
+                            )
+                        } else {
+                            models.forEach { item ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (item == model) "✓  $item" else item,
+                                            color = if (item == model) Blue else Ink,
+                                            fontSize = 10.sp
+                                        )
+                                    },
+                                    onClick = {
+                                        model = item
+                                        modelMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    if (provider == "custom") "自定义服务商可手动输入，也可从获取到的列表中选择" else "从获取到的模型列表中选择",
+                    color = GrayMuted,
+                    fontSize = 8.sp,
+                    modifier = Modifier.padding(top = 4.dp)
                 )
+                fetchMessage?.let { message ->
+                    Text(
+                        message,
+                        color = if (fetchOk) Green else Color(0xFFDC2626),
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(top = 5.dp)
+                    )
+                }
 
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
